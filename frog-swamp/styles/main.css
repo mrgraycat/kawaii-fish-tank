@@ -1,0 +1,49 @@
+:root {
+  /* The Home Screen build stays on the title screen's swamp colour, including
+     the strip behind the notch and the home indicator. */
+  color-scheme: dark;
+
+  --bg: #1b2a22;
+  --fg: #f2f4f8;
+  --muted: #9aa0ad;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  /* A game canvas handles its own gestures; the browser must not also scroll,
+     zoom, or fire a 300ms tap delay on top of them. */
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Standalone mode draws under the status bar. Padding lives on body only, so
+   the inset is applied once and the canvas stays clear of the notch. */
+body {
+  padding:
+    env(safe-area-inset-top, 0px)
+    env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px);
+}
+
+/* Phaser creates the canvas inside this element and sizes it to match. */
+#stage {
+  width: 100%;
+  height: 100%;
+}
+
+#stage canvas {
+  display: block;
+}
