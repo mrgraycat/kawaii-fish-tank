@@ -47,3 +47,114 @@ body {
 #stage canvas {
   display: block;
 }
+
+#portrait-lock {
+  display: none;
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  padding:
+    calc(20px + env(safe-area-inset-top, 0px))
+    calc(20px + env(safe-area-inset-right, 0px))
+    calc(20px + env(safe-area-inset-bottom, 0px))
+    calc(20px + env(safe-area-inset-left, 0px));
+  background: var(--bg);
+  text-align: center;
+  touch-action: none;
+}
+
+.portrait-lock-card {
+  width: min(420px, 100%);
+  padding: 26px 28px 24px;
+  border: 2px solid rgba(159, 227, 160, 0.45);
+  border-radius: 22px;
+  background: rgba(16, 42, 32, 0.97);
+  box-shadow: 0 6px 0 rgba(4, 16, 10, 0.45);
+}
+
+.portrait-lock-icon {
+  width: 72px;
+  height: 56px;
+}
+
+.portrait-lock-phone {
+  color: #eef8e8;
+}
+
+.portrait-lock-arrow {
+  color: #f2c230;
+}
+
+.portrait-lock-icon rect,
+.portrait-lock-icon path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.portrait-lock-icon circle {
+  fill: currentColor;
+  stroke: none;
+}
+
+#portrait-lock-title {
+  margin: 16px 0 0;
+  font-family: -apple-system, system-ui, sans-serif;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #eef8e8;
+}
+
+.portrait-lock-sub {
+  margin: 8px 0 0;
+  font-family: -apple-system, system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.35;
+  color: #b7d9b0;
+}
+
+/* iPhone Safari and Home Screen web apps ignore the manifest orientation and
+   do not support screen.orientation.lock(). A sideways viewport would squash
+   the title, the pause menu, and the run summary, so the game is covered and
+   the stage is kept out of view until the phone is upright again. visibility
+   keeps the stage's size, which Phaser reads; display:none would collapse it.
+   This block stays after the display:none rule so the media query can win. */
+@media (orientation: landscape) {
+  #portrait-lock {
+    display: flex;
+  }
+
+  #stage {
+    visibility: hidden;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 280px) {
+  .portrait-lock-card {
+    padding: 14px 18px;
+  }
+
+  .portrait-lock-icon {
+    width: 52px;
+    height: 40px;
+  }
+
+  #portrait-lock-title {
+    margin-top: 8px;
+    font-size: 20px;
+  }
+
+  .portrait-lock-sub {
+    margin-top: 4px;
+    font-size: 14px;
+  }
+}

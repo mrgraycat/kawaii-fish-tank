@@ -16,6 +16,24 @@
 </head>
 <body>
 <div id="stage"></div>
+<!-- Shown only while the viewport is sideways. iOS will not lock orientation,
+     so this cover is what keeps the broken landscape layout off the screen. -->
+<div id="portrait-lock" role="alertdialog" aria-modal="true" aria-labelledby="portrait-lock-title">
+  <div class="portrait-lock-card">
+    <svg class="portrait-lock-icon" viewBox="0 0 72 56" aria-hidden="true">
+      <g class="portrait-lock-phone">
+        <rect x="2" y="16" width="40" height="24" rx="4"/>
+        <circle cx="35.5" cy="28" r="1.7"/>
+      </g>
+      <g class="portrait-lock-arrow">
+        <path d="M50 14c8.2 3.4 13.5 11.2 13.5 20.2C63.5 46 54.2 54 43 54"/>
+        <path d="M43 54.2l-1.4-8.4 8.2 2.2"/>
+      </g>
+    </svg>
+    <p id="portrait-lock-title">Turn your phone upright</p>
+    <p class="portrait-lock-sub">Frog Swamp plays in portrait.</p>
+  </div>
+</div>
 
 <!-- Phaser is a classic script, not a module: it defines the global `Phaser`.
      Classic scripts run before module scripts, which are deferred, so main.js

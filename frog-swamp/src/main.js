@@ -1,5 +1,5 @@
-// Entry point: the Phaser game configuration and nothing else. Gameplay lives
-// in scenes under src/scenes/.
+// Entry point: the Phaser game configuration. Gameplay lives in scenes under
+// src/scenes/. The portrait lock is installed here, after the game exists.
 
 import { BootScene } from './scenes/BootScene.js';
 import { TitleScene } from './scenes/TitleScene.js';
@@ -7,6 +7,7 @@ import { SwampScene } from './scenes/SwampScene.js';
 import { HudScene } from './scenes/HudScene.js';
 import { RecordsScene } from './scenes/RecordsScene.js';
 import { themeValue } from './theme.js';
+import { installPortraitLock } from './portrait.js';
 
 // On window so the running game can be inspected from outside the module graph.
 window.game = new Phaser.Game({
@@ -42,3 +43,5 @@ window.game = new Phaser.Game({
 
   scene: [BootScene, TitleScene, RecordsScene, SwampScene, HudScene]
 });
+
+installPortraitLock(window.game);
