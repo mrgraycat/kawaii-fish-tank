@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Frog Swamp">
+<meta name="theme-color" content="#1b2a22">
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
+<link rel="icon" href="assets/icon.png">
+<title>Frog Swamp</title>
+<link rel="stylesheet" href="styles/main.css">
+</head>
+<body>
+<div id="stage"></div>
+
+<!-- Phaser is a classic script, not a module: it defines the global `Phaser`.
+     Classic scripts run before module scripts, which are deferred, so main.js
+     can rely on `Phaser` already existing without importing anything. -->
+<script src="vendor/phaser.min.js"></script>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
