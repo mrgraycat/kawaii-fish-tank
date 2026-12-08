@@ -4,7 +4,7 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "any",
+  "orientation": "portrait",
   "background_color": "#1b2a22",
   "theme_color": "#1b2a22",
   "description": "A top-down frog game for iPhone.",

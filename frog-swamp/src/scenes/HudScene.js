@@ -800,6 +800,16 @@ export class HudScene extends Phaser.Scene {
     this.joy = { x: dx * k, y: dy * k };
   }
 
+  // Drop a held stick, dive, or tongue. The portrait cover takes the finger
+  // away, and a pointer-up can be lost while the loop is paused.
+  releasePointers() {
+    this.joy = { x: 0, y: 0 };
+    this.joyId = null;
+    this.diveId = null;
+    this.lashId = null;
+    this.fireHeld = false;
+  }
+
   togglePause() {
     const swamp = this.scene.get('Swamp');
     const st = swamp.ready ? swamp.state : null;
