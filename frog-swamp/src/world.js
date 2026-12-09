@@ -14,6 +14,16 @@ export const SPEED = { mud: 0.85, moss: 1, shallow: 0.6, deep: 0.4 };
 export const isWater = (t) => t === 'shallow' || t === 'deep';
 export const isLand = (t) => t === 'mud' || t === 'moss';
 
+// The frog grows a little with every level the run reaches, and stops at FROG_MAX
+// so it never fills the view. The bullfrog is always about half again as big as
+// it is, up to a cap of its own, so it is always the bigger frog in the swamp.
+export const FROG_GROWTH = 0.04;
+export const FROG_MAX = 1.5;
+export const BOSS_BIGGER = 1.45;
+export const BOSS_MAX = 2.6;
+export const frogScale = (level) => Math.min(1 + FROG_GROWTH * (level - 1), FROG_MAX);
+export const bossScale = (level) => Math.min(frogScale(level) * BOSS_BIGGER, BOSS_MAX);
+
 // Everything standing on the ground — trees, creatures, the frog — shares one
 // band of draw depths, sorted by its y: something further up the map is drawn
 // first, so the frog passes behind a tree it is above and in front of one below.

@@ -31,7 +31,9 @@ export class BootScene extends Phaser.Scene {
       'droplets',
       'flame',
       'volume-2',
-      'volume-x'
+      'volume-x',
+      'play',
+      'trophy'
     ]);
     this.scene.start('Title');
   }

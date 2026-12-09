@@ -1,7 +1,7 @@
 // The swamp's creatures: where each kind lives, how it moves, and what happens
 // when the tongue reaches it or when it reaches the frog. The swamp scene is
 // passed in as `swamp`, and gives access to the frog, the terrain and the state.
-import { terrainAt, randomPoint, isWater, isLand, SPEED, worldDepth, WORLD_W, WORLD_H } from './world.js';
+import { terrainAt, randomPoint, isWater, isLand, SPEED, worldDepth, WORLD_W, WORLD_H, bossScale } from './world.js';
 import { ANIMS } from './art.js';
 import { haptic } from './haptics.js';
 import { sfx } from './sound.js';
@@ -9,16 +9,19 @@ import { sfx } from './sound.js';
 export const KINDS = {
   fly: { key: 'fly', depth: 60, r: 10, points: 10, heal: 6, hp: 1, speed: 70 },
   dragonfly: { key: 'dragonfly', depth: 60, r: 14, points: 15, heal: 3, hp: 1, speed: 125 },
-  firefly: { key: 'firefly', depth: 60, r: 10, points: 25, heal: 0, hp: 1, speed: 28, heat: 25 },
+  firefly: { key: 'firefly', depth: 60, r: 10, points: 25, heal: 0, hp: 1, speed: 28 },
+  // A beetle is rarer than a fly and heals far more when eaten, so it is worth
+  // seeking out once the swamp's predators have grown.
+  beetle: { key: 'beetle', depth: 60, r: 11, points: 30, heal: 50, hp: 1, speed: 60 },
   leech: { key: 'leech', depth: 13, r: 12, points: 20, heal: 10, hp: 1, speed: 22 },
   snake: { key: 'snake', depth: 15, r: 14, points: 40, heal: 15, hp: 2, speed: 50 },
-  gator: { key: 'gator', depth: 14, r: 46, points: 150, heal: 0, hp: 5, speed: 22 },
+  gator: { key: 'gator', depth: 14, r: 80, points: 150, heal: 0, hp: 5, speed: 22 },
   bullfrog: { key: 'bullfrog', depth: 20, r: 60, points: 1000, heal: 0, hp: 12, speed: 40 },
   heron: { key: 'heron', depth: 12, r: 26, points: 80, heal: 0, hp: 2, speed: 0 },
   duck: { key: 'duck', depth: 13, r: 26, points: 120, heal: 0, hp: 3, speed: 60 },
   duckling: { key: 'duckling', depth: 13, r: 12, points: 25, heal: 2, hp: 1, speed: 60 },
   rival: { key: 'rival', depth: 20, r: 16, points: 0, heal: 0, hp: 3, speed: 90 },
-  turtle: { key: 'turtle', depth: 12, r: 26, points: 70, heal: 0, hp: 2, speed: 0 },
+  turtle: { key: 'turtle', depth: 12, r: 26, points: 70, heal: 0, hp: 2, speed: 12 },
   mosquito: { key: 'mosquito', depth: 61, r: 5, points: 2, heal: 0, hp: 1, speed: 55 },
 };
 
@@ -32,18 +35,53 @@ const KIND_ANIM = {
   gator: 'gator-swim',
   duck: 'duck-paddle',
   duckling: 'duckling-paddle',
+  turtle: 'turtle-walk',
   mosquito: 'mosquito-hover'
 };
 
+// Every creature's art is drawn at twice the size it is shown at, so its edges
+// and scales stay sharp when the camera zooms in. The sprites are placed at half
+// scale, and anything that grows or shrinks one works from that half.
+const HALF = 0.5;
+
+// Snakes, crocodiles and turtles come in a few skins each, so no two of them
+// look alike.
+const SKINS = {
+  gator: ['a', 'b', 'c'],
+  snake: ['a', 'b', 'c'],
+  turtle: ['a', 'b', 'c']
+};
+// The animation a skin plays, named after its kind and its skin: `gator-b-swim`.
+const SKIN_ANIM = { gator: 'swim', snake: 'slither', turtle: 'walk' };
+
 export function createCreature(swamp, kind, x, y) {
   const def = KINDS[kind];
+  const skins = SKINS[kind];
+  const skin = skins ? skins[Phaser.Math.Between(0, skins.length - 1)] : '';
+  // A beetle is one of four colours, picked when it is made.
+  const beetle = kind === 'beetle' ? Phaser.Math.Between(0, 3) : -1;
   // A sprite rather than an image, so it can play its animation.
-  const sprite = swamp.add.sprite(x, y, def.key).setDepth(def.depth);
+  const sprite = swamp.add
+    .sprite(x, y, skin ? `${def.key}-${skin}-0` : beetle >= 0 ? `beetle-${beetle}` : def.key)
+    .setDepth(def.depth);
+  // The frog's own art is drawn at its own size, so a rival and the bullfrog are
+  // placed at full scale. Everything else is drawn at twice the size it is shown
+  // at and placed at half, so its edges stay sharp when the camera zooms in.
+  const base = kind === 'rival' || kind === 'bullfrog' ? 1 : HALF;
+  // Some snakes are a little longer than the others, and stay as slim.
+  const length = kind === 'snake' ? Phaser.Math.FloatBetween(0.9, 1.35) : 1;
+  sprite.setScale(base * length, base);
   const c = {
-    kind, def, sprite, hp: def.hp, vx: 0, vy: 0, timer: 0, cool: 0,
+    kind, def, skin, sprite, hp: def.hp, vx: 0, vy: 0, timer: 0, cool: 0,
     grabbed: false, dead: false, glow: Math.random() * 6, night: false
   };
-  const anim = KIND_ANIM[kind];
+  // A beetle flutters in its own colour's wing cases.
+  const anim =
+    skin && SKIN_ANIM[kind]
+      ? `${def.key}-${skin}-${SKIN_ANIM[kind]}`
+      : beetle >= 0
+        ? `beetle-${beetle}-flap`
+        : KIND_ANIM[kind];
   if (anim && ANIMS.has(anim)) sprite.play(anim);
   wander(c);
   return c;
@@ -72,7 +110,7 @@ function glow(swamp, c, dt) {
   const pulse = 0.5 + 0.5 * Math.sin(c.glow * 5);
   const floor = 0.3 + 0.3 * n;
   c.sprite.setAlpha(floor + (1 - floor) * pulse);
-  c.sprite.setScale(1 + 0.4 * n * pulse);
+  c.sprite.setScale(HALF * (1 + 0.4 * n * pulse));
 }
 
 function wander(c, scale = 1) {
@@ -202,9 +240,10 @@ function approach(swamp, c, frog, dt, speed, allowed, stopAt) {
 }
 
 // How close each predator comes before it stops: close enough to be touching the
-// frog and biting it, never held off at a distance.
-const GATOR_TOUCH = 34;
-const GATOR_BITE = 56;
+// frog and biting it, never held off at a distance. The crocodile's mouth is out
+// at the end of its long snout, so it stops that much further from its middle.
+const GATOR_TOUCH = 92;
+const GATOR_BITE = 100;
 const SNAKE_SIGHT = 200;
 const SNAKE_TOUCH = 18;
 const SNAKE_BITE = 34;
@@ -249,6 +288,16 @@ const SHOCK_R = 150;
 // stays winnable, while its size and health keep rising.
 const BOSS_GROWTH = 6;
 const BOSS_COLOURS = [0xffffff, 0xa8d8ff, 0xffc8a0, 0xd8a8ff, 0xa8ffb0, 0xfff0a0, 0xc8e8ff];
+// From BOSS_LAND level on it walks out of the deep water onto the land after the
+// frog, so backing away onto the mud is no escape from it. From BOSS_TONGUE level
+// on it also lashes a heavy tongue of its own, which does less than its bite.
+const BOSS_LAND = 5;
+const BOSS_TONGUE = 10;
+const BOSS_TONGUE_RANGE = 250;
+const BOSS_LASH = 520;
+// At BOSS_HUNTER it stops roaming and hunts the frog down across the whole swamp.
+const BOSS_HUNTER = 100;
+const BOSS_HUNT = 46;
 
 // A bullfrog of a given level: bigger, tougher and in another colour for each
 // level, with five gems left behind when it is felled.
@@ -261,14 +310,21 @@ export function spawnBullfrog(swamp, x, y, level) {
   c.gems = 5;
   c.maxHp = c.def.hp + grow;
   c.hp = c.maxHp;
-  c.base = BOSS_SCALE + 0.04 * grow;
+  c.base = bossScale(lv);
   c.power = 20 + 1.5 * bite;
   c.shock = 15 + bite;
   c.dash = 340 + 6 * bite;
   c.tint = BOSS_COLOURS[grow % BOSS_COLOURS.length];
+  // It can leave the water after the frog once it is level five, lash its own
+  // tongue from level ten, for less than a bite does, and from the hundredth
+  // level on it hunts the frog down wherever it is.
+  c.land = lv >= BOSS_LAND;
+  c.canTongue = lv >= BOSS_TONGUE;
+  c.hunter = lv >= BOSS_HUNTER;
+  c.tonguePower = 8 + bite;
   c.sprite.setScale(c.base);
   if (c.tint !== 0xffffff) c.sprite.setTint(c.tint);
-  Object.assign(c, { phase: 'roam', phaseT: 0, hit: false });
+  Object.assign(c, { phase: 'roam', phaseT: 0, hit: false, lash: null, tongueCool: 0 });
   return c;
 }
 
@@ -325,7 +381,33 @@ function bullfrog(swamp, c, dt, dist) {
   const frog = swamp.frog;
   const s = c.sprite;
   c.phaseT -= dt;
+  c.tongueCool -= dt;
+  // With its heavy tongue out it holds still, so the lash reads as a lash.
+  if (c.lash) {
+    bossLash(swamp, c, dt);
+    return;
+  }
   if (c.phase === 'roam') {
+    // From the tenth level it lashes its tongue at a frog that is out of reach of
+    // its bite, and only while it is at rest.
+    if (
+      c.canTongue &&
+      c.tongueCool <= 0 &&
+      dist > BITE_REACH + 20 &&
+      dist < BOSS_TONGUE_RANGE &&
+      !swamp.hidden()
+    ) {
+      c.lash = {
+        angle: Phaser.Math.Angle.Between(s.x, s.y, frog.x, frog.y),
+        len: 0,
+        reach: dist + 24,
+        phase: 'out'
+      };
+      c.tongueCool = 2.6;
+      c.vx = 0;
+      c.vy = 0;
+      return;
+    }
     if (dist < BOSS_RANGE && c.cool <= 0) {
       c.phase = 'windup';
       c.phaseT = 0.7;
@@ -334,8 +416,23 @@ function bullfrog(swamp, c, dt, dist) {
       animateBoss(c, 'crouch');
       return;
     }
+    // From the hundredth level it stops roaming and hunts the frog down, walking
+    // straight at it over the water and the land until it is close enough to leap.
+    if (c.hunter && !swamp.hidden()) {
+      const a = Phaser.Math.Angle.Between(s.x, s.y, frog.x, frog.y);
+      const nx = s.x + Math.cos(a) * BOSS_HUNT * dt;
+      const ny = s.y + Math.sin(a) * BOSS_HUNT * dt;
+      if (nx > 0 && nx < WORLD_W && ny > 0 && ny < WORLD_H) {
+        s.x = nx;
+        s.y = ny;
+        face(c, a);
+      }
+      animateBoss(c, 'swim');
+      return;
+    }
     if (c.timer <= 0) wander(c);
-    move(swamp, c, dt, (t) => t === 'deep');
+    // From the fifth level it walks out of the deep water onto the land.
+    move(swamp, c, dt, (t) => c.land || t === 'deep');
     face(c, Math.atan2(c.vy, c.vx));
     animateBoss(c, 'swim');
   } else if (c.phase === 'windup') {
@@ -356,7 +453,7 @@ function bullfrog(swamp, c, dt, dist) {
     const nx = s.x + c.vx * dt;
     const ny = s.y + c.vy * dt;
     const ground = nx > 0 && nx < WORLD_W && ny > 0 && ny < WORLD_H ? terrainAt(swamp.terrain, nx, ny) : null;
-    if (isWater(ground)) {
+    if (isWater(ground) || c.land) {
       s.x = nx;
       s.y = ny;
     } else {
@@ -378,49 +475,86 @@ function bullfrog(swamp, c, dt, dist) {
   }
 }
 
-// The heron wades in the shallows and stands still. When the frog comes close,
-// a shadow marks where its beak will stab down, then it rests a while.
-const HERON_RANGE = 200;
-const HERON_MARK = 0.9;
-const STRIKE_R = 34;
+// The bullfrog's own tongue: a heavy lash let out at the frog. It does less than
+// its bite does, and the frog can hop or swim out of its way while the tongue is
+// out, since the lash goes where the frog was when it was let go.
+function bossLash(swamp, c, dt) {
+  const t = c.lash;
+  const s = c.sprite;
+  const g = swamp.rivalTongueGfx;
+  const m = {
+    x: s.x + Math.cos(t.angle) * 34 * c.base,
+    y: s.y + Math.sin(t.angle) * 34 * c.base
+  };
+  if (t.phase === 'out') {
+    t.len = Math.min(t.reach, t.len + BOSS_LASH * dt);
+    if (t.len >= t.reach) t.phase = 'back';
+  } else {
+    t.len -= BOSS_LASH * dt;
+    if (t.len <= 0) {
+      c.lash = null;
+      return;
+    }
+  }
+  const tip = { x: m.x + Math.cos(t.angle) * t.len, y: m.y + Math.sin(t.angle) * t.len };
+  // The tip takes the frog if it is still where the lash went.
+  if (t.phase === 'out' && !swamp.isAirborne() && !swamp.hidden()) {
+    const frog = swamp.frog;
+    if (Phaser.Math.Distance.Between(tip.x, tip.y, frog.x, frog.y) < 20) {
+      swamp.hurt(c.tonguePower);
+      t.phase = 'back';
+    }
+  }
+  g.lineStyle(7, 0xff6f8e, 0.92);
+  g.lineBetween(m.x, m.y, tip.x, tip.y);
+  g.fillStyle(0xff9fb4, 1);
+  g.fillCircle(tip.x, tip.y, 7 * c.base);
+}
+
+// The heron stands in the shallows among the reeds with its wings folded. Only a
+// frog that comes right up to it rouses it: then it takes wing, flapping at the
+// frog, and stabs with its beak when it has caught up before landing again.
+const HERON_TAKE = 190;
+const HERON_FLY = 125;
+const HERON_PECK = 30;
+const HERON_PECK_TIME = 0.32;
+const HERON_STAND = 2.2;
+const HERON_HOME = 460;
+const HERON_BITE = 18;
 
 export function spawnHeron(swamp, x, y) {
   const c = createCreature(swamp, 'heron', x, y);
-  Object.assign(c, { phase: 'wait', phaseT: 0, target: null, shadow: null });
+  Object.assign(c, { phase: 'stand', phaseT: 0 });
   return c;
 }
 
-// The beak stabs down into the marked spot.
+// The beak stabs down at its own feet, at the end of its head, and hurts what is
+// beneath it there: a short jab, never a line stretched across the swamp.
 function heronStrike(swamp, c) {
-  const t = c.target;
-  if (c.shadow) {
-    c.shadow.destroy();
-    c.shadow = null;
-  }
-  if (!t) return;
+  const s = c.sprite;
+  const a = s.rotation - Math.PI / 2;
+  const bx = s.x + Math.cos(a) * 16;
+  const by = s.y + Math.sin(a) * 16;
   const beak = swamp.add.graphics().setDepth(17);
-  beak.lineStyle(4, 0xcfd8c4, 1);
-  beak.lineBetween(c.sprite.x, c.sprite.y, t.x, t.y);
+  beak.lineStyle(5, 0xcfd8c4, 1);
+  beak.lineBetween(s.x, s.y, bx, by);
   beak.fillStyle(0x2b3339, 1);
-  beak.fillCircle(t.x, t.y, 4);
-  swamp.tweens.add({ targets: beak, alpha: 0, duration: 260, onComplete: () => beak.destroy() });
+  beak.fillCircle(bx, by, 4);
+  swamp.tweens.add({ targets: beak, alpha: 0, duration: 240, onComplete: () => beak.destroy() });
   const frog = swamp.frog;
-  if (!swamp.isAirborne() && Phaser.Math.Distance.Between(frog.x, frog.y, t.x, t.y) < STRIKE_R) {
-    swamp.hurt(18);
+  const reach = Phaser.Math.Distance.Between(bx, by, frog.x, frog.y);
+  if (!swamp.isAirborne() && !swamp.hidden() && reach < HERON_PECK) {
+    swamp.hurt(HERON_BITE);
   }
 }
 
 // Felled, it takes wing and leaves the swamp.
 function flyOff(swamp, c) {
-  if (c.shadow) {
-    c.shadow.destroy();
-    c.shadow = null;
-  }
   swamp.tweens.add({
     targets: c.sprite,
     x: c.sprite.x + Phaser.Math.Between(-140, 140),
     y: c.sprite.y - 260,
-    scale: 0.7,
+    scale: c.sprite.scale * 0.7,
     alpha: 0,
     duration: 900,
     ease: 'Sine.easeIn',
@@ -430,31 +564,49 @@ function flyOff(swamp, c) {
 
 function heron(swamp, c, dt, dist) {
   const frog = swamp.frog;
+  const s = c.sprite;
   c.phaseT -= dt;
-  if (c.phase !== 'mark' && c.phase !== 'stab') {
-    // It stands still, hidden among the reeds, until the frog comes close.
-    if (dist < HERON_RANGE && c.cool <= 0) {
-      c.phase = 'mark';
-      c.phaseT = HERON_MARK;
-      c.target = { x: frog.x, y: frog.y };
-      c.sprite.rotation =
-        Phaser.Math.Angle.Between(c.sprite.x, c.sprite.y, frog.x, frog.y) + Math.PI / 2;
-      c.shadow = swamp.add.ellipse(frog.x, frog.y, 64, 40, 0x08130c, 0.55).setDepth(9);
-    }
-    return;
-  }
-  if (c.phase === 'mark') {
+  if (c.phase === 'peck') {
     if (c.phaseT <= 0) {
-      c.phase = 'stab';
-      c.phaseT = 0.28;
-      heronStrike(swamp, c);
+      // It lands again, folds its wings and stands among the reeds.
+      c.phase = 'stand';
+      c.phaseT = HERON_STAND;
+      s.anims.stop();
+      s.setTexture('heron');
     }
     return;
   }
-  if (c.phaseT <= 0) {
-    c.phase = 'wait';
-    c.cool = 2.2;
+  if (c.phase === 'stand') {
+    if (c.phaseT > 0) return;
+    // Only the frog coming right up to it sets it flying.
+    if (dist < HERON_TAKE && !swamp.hidden()) {
+      c.phase = 'fly';
+      if (ANIMS.has('heron-flap')) s.play('heron-flap', true);
+    }
+    return;
   }
+  // Flying, it flaps at the frog over whatever is below it, and stabs its beak
+  // at the frog when it has caught up. Being a bird it has no tongue to reach
+  // with, so the frog can outrun it on the moss and the mud.
+  const a = Phaser.Math.Angle.Between(s.x, s.y, frog.x, frog.y);
+  s.rotation = a + Math.PI / 2;
+  if (dist > HERON_HOME) {
+    // The frog has got clean away: it lands and stands again.
+    c.phase = 'stand';
+    c.phaseT = HERON_STAND;
+    s.anims.stop();
+    s.setTexture('heron');
+    return;
+  }
+  if (dist > HERON_PECK) {
+    const step = Math.min(dist - HERON_PECK, HERON_FLY * dt);
+    s.x += Math.cos(a) * step;
+    s.y += Math.sin(a) * step;
+    return;
+  }
+  c.phase = 'peck';
+  c.phaseT = HERON_PECK_TIME;
+  heronStrike(swamp, c);
 }
 
 // A duck paddles the deep water with her ducklings in a line behind her. Taking
@@ -542,9 +694,12 @@ function duck(swamp, c, dt, dist) {
   c.sprite.rotation = c.heading + Math.PI / 2;
 }
 
-// A rival frog wanders the swamp, eating the flies and dragonflies before the
-// frog can. It never attacks, and drifts away to another stretch now and then.
-const RIVAL_EAT = 48;
+// A rival frog wanders the swamp lashing its own tongue at the flies and
+// dragonflies before the frog can, so they are scarcer nearby. It never attacks,
+// and drifts away to another stretch now and then.
+const RIVAL_TONGUE = 130;
+const RIVAL_LASH = 420;
+const RIVAL_REST = 1.1;
 const RIVAL_DRIFT = 18;
 const RIVAL_AWAY = 3.5;
 
@@ -563,36 +718,88 @@ export function spawnRival(swamp, variant = 0) {
   } else {
     c.sprite.setTexture(`rival-${variant % 3}-0`);
   }
-  Object.assign(c, { phase: 'wander', phaseT: RIVAL_DRIFT });
+  Object.assign(c, { phase: 'wander', phaseT: RIVAL_DRIFT, tongue: null });
   swamp.creatures.push(c);
 }
 
-// It eats the flies and dragonflies it finds, so they are scarcer nearby.
-function eatBugs(swamp, c) {
+// It lashes at the nearest bug it can see, and the bug is gone when the tip of
+// its tongue reaches it.
+function lashBug(swamp, c) {
   const s = c.sprite;
-  const hidden = swamp.hidden();
+  let best = null;
+  let bestD = RIVAL_TONGUE;
   for (const b of swamp.creatures) {
     if ((b.kind !== 'fly' && b.kind !== 'dragonfly') || b.dead || b.grabbed) continue;
     const d = Phaser.Math.Distance.Between(b.sprite.x, b.sprite.y, s.x, s.y);
-    if (d > RIVAL_EAT) continue;
+    if (d > bestD) continue;
     // It cannot see a bug a frog hidden under the water is going for.
-    if (hidden) {
+    if (swamp.hidden()) {
       const fd = Phaser.Math.Distance.Between(b.sprite.x, b.sprite.y, swamp.frog.x, swamp.frog.y);
       if (fd < d) continue;
     }
+    bestD = d;
+    best = b;
+  }
+  if (!best) return false;
+  c.tongue = {
+    bug: best,
+    angle: Phaser.Math.Angle.Between(s.x, s.y, best.sprite.x, best.sprite.y),
+    len: 0,
+    reach: bestD + 8,
+    phase: 'out'
+  };
+  return true;
+}
+
+// The rival's own tongue, let out after the bug and drawn back again.
+function rivalTongue(swamp, c, dt) {
+  const t = c.tongue;
+  const s = c.sprite;
+  const g = swamp.rivalTongueGfx;
+  const m = { x: s.x + Math.cos(t.angle) * 10, y: s.y + Math.sin(t.angle) * 10 };
+  if (t.phase === 'out') {
+    t.len = Math.min(t.reach, t.len + RIVAL_LASH * dt);
+    if (t.len >= t.reach) t.phase = 'back';
+  } else {
+    t.len -= RIVAL_LASH * dt;
+    if (t.len <= 0) {
+      c.tongue = null;
+      c.cool = RIVAL_REST;
+      return;
+    }
+  }
+  const tip = { x: m.x + Math.cos(t.angle) * t.len, y: m.y + Math.sin(t.angle) * t.len };
+  // The tip takes the bug it was after, and the bug is gone.
+  const b = t.bug;
+  if (
+    t.phase === 'out' &&
+    b &&
+    !b.dead &&
+    Phaser.Math.Distance.Between(tip.x, tip.y, b.sprite.x, b.sprite.y) < 15
+  ) {
     b.dead = true;
     swamp.tweens.add({
       targets: b.sprite,
       alpha: 0,
-      scale: 0.4,
-      duration: 220,
+      scale: b.sprite.scale * 0.8,
+      duration: 200,
       onComplete: () => b.sprite.destroy()
     });
+    t.phase = 'back';
   }
+  g.lineStyle(2.5, 0xff6f8e, 0.9);
+  g.lineBetween(m.x, m.y, tip.x, tip.y);
+  g.fillStyle(0xff9fb4, 1);
+  g.fillCircle(tip.x, tip.y, 3);
 }
 
 function rival(swamp, c, dt) {
   const frog = swamp.frog;
+  // With its tongue out it holds still, so the lash reads as a lash.
+  if (c.tongue) {
+    rivalTongue(swamp, c, dt);
+    return;
+  }
   // It hops about at an easy pace, well short of the frog's own speed.
   const pace = SPEED[terrainAt(swamp.terrain, c.sprite.x, c.sprite.y)];
   c.phaseT -= dt;
@@ -613,12 +820,19 @@ function rival(swamp, c, dt) {
   }
   move(swamp, c, dt);
   c.sprite.rotation = Math.atan2(c.vy, c.vx) + Math.PI / 2;
-  eatBugs(swamp, c);
+  // Between hops it looks for a bug to lash at, a few times a second.
+  if (c.cool <= 0) {
+    c.cool = 0.25;
+    if (lashBug(swamp, c)) {
+      c.vx = 0;
+      c.vy = 0;
+    }
+  }
 }
 
 // A small stretch and settle, so a rival reads as hopping rather than gliding.
 function hopPulse(swamp, c) {
-  swamp.tweens.add({ targets: c.sprite, scale: 1.18, duration: 130, yoyo: true });
+  swamp.tweens.add({ targets: c.sprite, scale: c.sprite.scale * 1.18, duration: 130, yoyo: true });
 }
 
 // The nearest thing a predator can go for: the frog, or a rival frog out in the
@@ -662,56 +876,64 @@ function hurtRival(swamp, r) {
   swamp.tweens.add({
     targets: r.sprite,
     alpha: 0,
-    scale: 0.4,
+    scale: 0.8,
     duration: 300,
     onComplete: () => r.sprite.destroy()
   });
 }
 
-// A snapping turtle lurks half buried in the mud and moss. When the frog comes
-// within reach it shoots its neck out in a short snap, then waits a moment.
-const TURTLE_REACH = 74;
-const TURTLE_SNAP = 0.25;
-const TURTLE_REST = 1.8;
+// A turtle walks the mud and moss very slowly, and bites hard if it catches the
+// frog. It has no tongue to reach with: it has to close on it first, and then it
+// rests a moment before it can bite again.
+const TURTLE_SEEK = 300;
+const TURTLE_PACE = 12;
+const TURTLE_REACH = 22;
+const TURTLE_BITE = 30;
+const TURTLE_BITE_TIME = 0.3;
+const TURTLE_REST = 1.2;
 
 export function spawnTurtle(swamp, x, y) {
   const c = createCreature(swamp, 'turtle', x, y);
-  Object.assign(c, { phase: 'wait', phaseT: 0, neck: null });
+  Object.assign(c, { phase: 'wait', phaseT: 0 });
   return c;
 }
 
-// The neck shoots out at its prey and is pulled back again.
-function snap(swamp, c, prey) {
-  const s = c.sprite;
-  const a = Phaser.Math.Angle.Between(s.x, s.y, prey.x, prey.y);
-  const neck = swamp.add.graphics().setDepth(13);
-  neck.lineStyle(6, 0x7d8f5c, 1);
-  neck.lineBetween(s.x, s.y, s.x + Math.cos(a) * TURTLE_REACH, s.y + Math.sin(a) * TURTLE_REACH);
-  neck.fillStyle(0x5f7346, 1);
-  neck.fillCircle(s.x + Math.cos(a) * TURTLE_REACH, s.y + Math.sin(a) * TURTLE_REACH, 8);
-  swamp.tweens.add({ targets: neck, alpha: 0, duration: 320, onComplete: () => neck.destroy() });
-  const reach = Phaser.Math.Distance.Between(s.x, s.y, prey.x, prey.y);
-  if (!swamp.isAirborne() && reach < TURTLE_REACH) {
-    bitePrey(swamp, prey, 16);
-  }
-}
-
 function turtle(swamp, c, dt, dist) {
+  const s = c.sprite;
   c.phaseT -= dt;
-  if (c.phase === 'snap') {
-    if (c.phaseT <= 0) {
-      c.phase = 'wait';
-      c.cool = TURTLE_REST;
-    }
+  if (c.phase === 'bite') {
+    if (c.phaseT <= 0) c.phase = 'wait';
     return;
   }
-  // It stays still and half buried until a frog comes within reach.
-  const prey = nearestPrey(swamp, c, TURTLE_REACH);
+  // It walks at the nearest frog, slowly, out on the mud and moss.
+  const prey = nearestPrey(swamp, c, TURTLE_SEEK);
   if (prey && c.cool <= 0) {
-    c.phase = 'snap';
-    c.phaseT = TURTLE_SNAP;
-    snap(swamp, c, prey);
+    const a = Phaser.Math.Angle.Between(s.x, s.y, prey.x, prey.y);
+    s.rotation = a;
+    const reach = Phaser.Math.Distance.Between(s.x, s.y, prey.x, prey.y);
+    if (reach > TURTLE_REACH) {
+      // One slow step, kept to the mud and moss it walks on.
+      const step = Math.min(reach - TURTLE_REACH, TURTLE_PACE * dt);
+      const nx = s.x + Math.cos(a) * step;
+      const ny = s.y + Math.sin(a) * step;
+      if (isLand(terrainAt(swamp.terrain, nx, ny))) {
+        s.x = nx;
+        s.y = ny;
+      }
+      c.timer = 2;
+      return;
+    }
+    // Close enough: it bites hard, then rests before the next one.
+    c.phase = 'bite';
+    c.phaseT = TURTLE_BITE_TIME;
+    c.cool = TURTLE_REST;
+    if (!swamp.isAirborne()) bitePrey(swamp, prey, TURTLE_BITE);
+    swamp.tweens.add({ targets: s, scale: s.scale * 1.2, duration: 90, yoyo: true });
+    return;
   }
+  // Nothing to go for, it wanders very slowly over the mud and moss.
+  if (c.timer <= 0) wander(c, 0.25);
+  move(swamp, c, dt, isLand);
 }
 
 // Mosquitoes hang in the air in clouds that drift across the swamp. A cloud is
@@ -783,6 +1005,7 @@ const AI = {
   fly: flier,
   dragonfly: flier,
   firefly: flier,
+  beetle: flier,
   leech,
   snake,
   gator,
@@ -820,10 +1043,20 @@ function flinch(swamp, c) {
   });
 }
 
-// The tongue touched a creature. Returns 'grab' when the tongue can hold it, or
-// 'hurt' when it only wounded it.
-export function tongueHit(swamp, c) {
-  c.hp -= 1;
+// The tongue touched a creature. A lash that was wound up hits harder than a
+// quick flick: a fully wound one does two hits' worth of damage. The lash bought
+// with gems at the pause screen adds a hit for each of its levels, so the tongue
+// can be made stronger as the run goes on. Returns 'grab' when the tongue can
+// hold it, or 'hurt' when it only wounded it.
+export function tongueHit(swamp, c, wound = 0) {
+  const upgrades = (swamp.state && swamp.state.upgrades) || {};
+  const hits = 1 + Math.round(Phaser.Math.Clamp(wound, 0, 1)) + (upgrades.bite || 0);
+  c.hp -= hits;
+  // A heavy lash lands heavily, and the swamp shows it.
+  if (hits > 1) {
+    swamp.cameras.main.shake(90, 0.004);
+    haptic('impact');
+  }
   if (c.kind === 'gator' || c.kind === 'bullfrog') {
     flinch(swamp, c);
     if (c.hp <= 0) {
@@ -841,7 +1074,7 @@ export function tongueHit(swamp, c) {
       swamp.tweens.add({
         targets: c.sprite,
         alpha: 0,
-        scale: 1.6,
+        scale: c.sprite.scale * 1.6,
         duration: 400,
         onComplete: () => c.sprite.destroy()
       });
@@ -857,7 +1090,7 @@ export function tongueHit(swamp, c) {
     swamp.tweens.add({
       targets: c.sprite,
       alpha: 0,
-      scale: 1.6,
+      scale: c.sprite.scale * 1.6,
       duration: 400,
       onComplete: () => c.sprite.destroy()
     });
@@ -873,7 +1106,7 @@ export function tongueHit(swamp, c) {
     swamp.tweens.add({
       targets: c.sprite,
       alpha: 0,
-      scale: 1.4,
+      scale: c.sprite.scale * 1.4,
       duration: 400,
       onComplete: () => c.sprite.destroy()
     });
@@ -913,7 +1146,6 @@ export function eatCreature(swamp, c) {
     swamp.rouseDuck();
   }
   swamp.heal(def.heal);
-  swamp.addHeat(def.heat || 0);
   // A swarm is a cloud of tiny bites, so mosquitoes make one shimmer for the
   // whole mouthful, played by the tongue's sweep, rather than a gulp each.
   if (c.kind !== 'mosquito') {
@@ -924,7 +1156,7 @@ export function eatCreature(swamp, c) {
     targets: c.sprite,
     x: swamp.frog.x,
     y: swamp.frog.y,
-    scale: 0.2,
+    scale: c.sprite.scale * 0.4,
     alpha: 0,
     duration: 160,
     onComplete: () => c.sprite.destroy()

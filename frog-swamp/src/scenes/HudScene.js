@@ -1,5 +1,5 @@
-// The HUD: health, score, alert stars, a minimap, the pause and run summary
-// screens, and the on-screen controls. Keys and touch both write the same intent.
+// The HUD: health, score, a minimap, the pause and run summary screens, and
+// the on-screen controls. Keys and touch both write the same intent.
 import { intent, isTouch, CONTROL_BAND, onPauseButton } from '../intent.js';
 import { WORLD_W, COLS, ROWS } from '../world.js';
 import { UPGRADES, MAX_LEVEL, MAX_LURE, upgradeCost, lureCost, LURE_LABEL } from '../upgrades.js';
@@ -8,6 +8,10 @@ import { sfx, isMuted, setMuted } from '../sound.js';
 import { frogTexture } from '../scores.js';
 
 const MAP = 120;
+// The health bar's length, always the same however much health the frog has.
+const HEALTH_W = 180;
+// What a run is for, said when a swamp starts or the bullfrog comes back.
+const QUEST = 'Eat bugs to heal.\nFollow the crown, then take out the boss frog to raise its level.';
 const SWATCH = { deep: 0x2a5560, shallow: 0x3c6d63, mud: 0x584734, moss: 0x4c5f30 };
 const JOY_R = 46;
 const FONT = '-apple-system, system-ui, sans-serif';
@@ -44,7 +48,7 @@ export class HudScene extends Phaser.Scene {
     // What to do, said for a few seconds when a swamp starts or the bullfrog
     // comes back, and an arrow that points the way to the bullfrog.
     this.tip = this.add
-      .text(0, 0, 'Eat bugs to heal.\nFollow the crown, then fell the bullfrog to raise its level.', {
+      .text(0, 0, QUEST, {
         fontFamily: FONT,
         fontSize: '16px',
         fontStyle: '700',
@@ -88,10 +92,6 @@ export class HudScene extends Phaser.Scene {
     this.best = this.add
       .text(0, 0, 'Best 0', { fontFamily: FONT, fontSize: '14px', fontStyle: '600', color: '#9fd4a8' })
       .setOrigin(0, 0.5);
-    this.stars = [];
-    for (let i = 0; i < 5; i++) {
-      this.stars.push(this.add.image(0, 0, 'icon-star').setDisplaySize(18, 18).setTint(0xf2a23a));
-    }
     this.phaseIcon = this.add.image(0, 0, 'icon-sun').setDisplaySize(20, 20).setTint(0xf6e27a);
     // Lives left: a heart for each, drawn dim once spent.
     this.lives = [0, 1, 2].map(() => this.add.image(0, 0, 'icon-heart').setDisplaySize(18, 18).setTint(0xff6b6b));
@@ -191,6 +191,19 @@ export class HudScene extends Phaser.Scene {
       .setDepth(11)
       .setVisible(false);
     this.pips = this.add.graphics().setDepth(11);
+    // The restart button, under the upgrade rows: it starts the swamp again.
+    this.restartBtn = { x: 0, y: 0, w: 0, h: 0 };
+    this.restartLabel = this.add
+      .text(0, 0, 'Restart game', { fontFamily: FONT, fontSize: '16px', fontStyle: '700', color: '#eef8e8' })
+      .setOrigin(0.5)
+      .setDepth(11)
+      .setVisible(false);
+    // A quiet heading over the rows, so the card reads from the top down.
+    this.section = this.add
+      .text(0, 0, 'SPEND GEMS', { fontFamily: FONT, fontSize: '11px', fontStyle: '700', color: '#7fbf8f' })
+      .setOrigin(0.5)
+      .setDepth(11)
+      .setVisible(false);
     // The tongue upgrades, then the firefly lure, each on its own row.
     this.rows = [...UPGRADES, { key: 'lure', label: LURE_LABEL }].map((u) => ({
       key: u.key,
@@ -219,6 +232,7 @@ export class HudScene extends Phaser.Scene {
     this.key2 = kb.addKey(Phaser.Input.Keyboard.KeyCodes.TWO);
     this.key3 = kb.addKey(Phaser.Input.Keyboard.KeyCodes.THREE);
     this.key4 = kb.addKey(Phaser.Input.Keyboard.KeyCodes.FOUR);
+    this.key5 = kb.addKey(Phaser.Input.Keyboard.KeyCodes.FIVE);
     this.keyDive = kb.addKey('C');
     this.keyMute = kb.addKey('M');
 
@@ -236,10 +250,9 @@ export class HudScene extends Phaser.Scene {
     this.heartIcon.setPosition(26, 26);
     this.bugIcon.setPosition(26, 58);
     this.score.setPosition(44, 58);
-    this.best.setPosition(26, 154);
-    this.lives.forEach((h, i) => h.setPosition(26 + i * 22, 180));
-    this.stars.forEach((s, i) => s.setPosition(26 + i * 22, 90));
-    this.phaseIcon.setPosition(26, 122);
+    this.phaseIcon.setPosition(26, 90);
+    this.best.setPosition(26, 122);
+    this.lives.forEach((h, i) => h.setPosition(26 + i * 22, 146));
     this.mapX = w - 16 - MAP;
     this.mapY = 72;
     this.bossY = this.mapY + MAP + 10;
@@ -252,17 +265,27 @@ export class HudScene extends Phaser.Scene {
     this.soundX = w - 82;
     this.soundY = 36;
     this.soundIcon.setPosition(this.soundX, this.soundY);
-    this.joyX = 84;
-    this.joyY = h - band / 2;
-    this.tongueX = w - 58;
-    this.tongueY = h - band / 2;
-    this.hopX = w - 132;
-    this.hopY = h - band / 2;
-    this.diveX = w - 206;
-    this.diveY = h - band / 2;
-    this.tongueIcon.setPosition(this.tongueX, this.tongueY);
-    this.hopIcon.setPosition(this.hopX, this.hopY);
-    this.diveIcon.setPosition(this.diveX, this.diveY);
+    // The band's controls: the pad on the left, and the lash, the hop and the
+    // dive in a row on the right. They are sized to the band and spaced so no
+    // two of them ever touch, and none reaches over the playfield.
+    const half = band / 2;
+    this.btnR = Phaser.Math.Clamp(Math.min(band * 0.19, w * 0.085), 20, 34);
+    const gap = Math.max(10, this.btnR * 0.5);
+    this.joyY = h - half;
+    this.tongueY = h - half;
+    this.hopY = h - half;
+    this.diveY = h - half;
+    const rightX = w - 14 - this.btnR;
+    this.tongueX = rightX;
+    this.hopX = rightX - this.btnR * 2 - gap;
+    this.diveX = rightX - (this.btnR * 2 + gap) * 2;
+    this.joyR = Math.max(24, Math.min(52, band * 0.3, (this.diveX - this.btnR - 26) / 2));
+    this.joyX = 14 + this.joyR;
+    this.tongueIcon
+      .setPosition(this.tongueX, this.tongueY)
+      .setDisplaySize(this.btnR * 0.9, this.btnR * 0.9);
+    this.hopIcon.setPosition(this.hopX, this.hopY).setDisplaySize(this.btnR * 0.75, this.btnR * 0.75);
+    this.diveIcon.setPosition(this.diveX, this.diveY).setDisplaySize(this.btnR * 0.75, this.btnR * 0.75);
     this.band.setPosition(0, h - band);
     this.band.width = w;
     this.band.height = band;
@@ -274,29 +297,48 @@ export class HudScene extends Phaser.Scene {
     this.layoutSummary();
   }
 
-  // The pause panel: a card down the middle of the playfield, clear of the
-  // touch band. It holds the title, the gem count and a card per upgrade.
+  // The pause panel: a card down the middle of the playfield, clear of the touch
+  // band. It holds the title, the gem count and a card per upgrade. Its parts
+  // are measured in turn from the top of the card, and the whole of it shrinks
+  // on a short screen, so no line of it ever reaches another.
   placeTexts() {
     const { w, h } = this;
     const cx = w / 2;
     const area = h - (this.touch ? CONTROL_BAND : 0);
-    const bw = Math.min(w - 40, 372);
-    const bh = Math.min(area - 24, 336);
-    this.menuBox = { x: cx - bw / 2, y: area / 2 - bh / 2, w: bw, h: bh };
-    const top = this.menuBox.y;
-    this.msgTitle.setPosition(cx, top + 34);
-    this.gemIcon.setPosition(cx - 34, top + 78);
-    this.gemLine.setPosition(cx - 16, top + 78);
-    this.pipX = cx + 8;
-    // The rows share the card's height, so a short screen still fits them all.
-    const gap = Math.min(46, Math.max(34, (bh - 180) / this.rows.length));
-    this.rowGap = gap;
+    const bw = Math.min(w - 36, 360);
+    const need = 470;
+    const k = Phaser.Math.Clamp((area - 32) / need, 0.68, 1);
+    const bh = need * k;
+    const top = area / 2 - bh / 2;
+    this.menuK = k;
+    this.menuBox = { x: cx - bw / 2, y: top, w: bw, h: bh };
+    this.msgTitle.setPosition(cx, top + 32 * k).setFontSize(`${Math.round(30 * k)}px`);
+    this.gemIcon.setPosition(cx - 40 * k, top + 93 * k).setDisplaySize(18 * k, 18 * k);
+    this.gemLine.setPosition(cx - 22 * k, top + 93 * k).setFontSize(`${Math.round(16 * k)}px`);
+    this.section
+      .setPosition(cx, top + 130 * k)
+      .setFontSize(`${Math.round(11 * k)}px`)
+      .setLetterSpacing(Math.max(1, 2 * k));
+    this.pipX = cx + 10 * k;
+    // The rows fill the card between the heading and the restart button, so they
+    // always fit however short the screen is.
+    const first = top + 162 * k;
+    const last = top + 338 * k;
+    this.rowGap = (last - first) / Math.max(1, this.rows.length - 1);
     this.rows.forEach((row, i) => {
-      row.y = top + 118 + i * gap;
-      row.label.setPosition(this.menuBox.x + 22, row.y);
-      row.cost.setPosition(this.menuBox.x + bw - 22, row.y);
+      row.y = first + i * this.rowGap;
+      row.label.setPosition(this.menuBox.x + 22 * k, row.y).setFontSize(`${Math.round(16 * k)}px`);
+      row.cost.setPosition(this.menuBox.x + bw - 22 * k, row.y).setFontSize(`${Math.round(14 * k)}px`);
     });
-    this.msgSub.setPosition(cx, top + bh - 18);
+    // The restart button sits under the rows, clear of them, in a pill across
+    // the card, and the hint is said under it at the card's foot.
+    const rbH = 36 * k;
+    this.restartBtn = { x: cx, y: top + 392 * k, w: bw - 56 * k, h: rbH };
+    this.restartLabel.setPosition(cx, this.restartBtn.y).setFontSize(`${Math.round(16 * k)}px`);
+    this.msgSub
+      .setPosition(cx, top + 444 * k)
+      .setFontSize(`${Math.round(14 * k)}px`)
+      .setWordWrapWidth(bw - 44 * k);
   }
 
   // The pause card: a soft shadow, a dark green panel with a gold rule under the
@@ -306,73 +348,102 @@ export class HudScene extends Phaser.Scene {
     g.clear();
     if (!menu) return;
     const b = this.menuBox;
+    const k = this.menuK || 1;
     const cx = this.w / 2;
     g.fillStyle(0x04100a, 0.45);
-    g.fillRoundedRect(b.x - 4, b.y + 6, b.w + 8, b.h + 4, 26);
+    g.fillRoundedRect(b.x - 4, b.y + 6, b.w + 8, b.h + 4, 26 * k);
     g.fillStyle(0x102a20, 0.97);
-    g.fillRoundedRect(b.x, b.y, b.w, b.h, 22);
+    g.fillRoundedRect(b.x, b.y, b.w, b.h, 22 * k);
     g.lineStyle(2, 0x9fe3a0, 0.45);
-    g.strokeRoundedRect(b.x, b.y, b.w, b.h, 22);
+    g.strokeRoundedRect(b.x, b.y, b.w, b.h, 22 * k);
     g.lineStyle(2, 0xf2c230, 0.32);
-    g.lineBetween(b.x + 24, b.y + 58, b.x + b.w - 24, b.y + 58);
+    g.lineBetween(b.x + 24 * k, b.y + 60 * k, b.x + b.w - 24 * k, b.y + 60 * k);
     // The gem chip.
+    const cw = 118 * k;
+    const ch = 34 * k;
     g.fillStyle(0x0b1a10, 0.8);
-    g.fillRoundedRect(cx - 58, b.y + 62, 116, 32, 16);
+    g.fillRoundedRect(cx - cw / 2, b.y + 76 * k, cw, ch, ch / 2);
     g.lineStyle(1.5, 0x7ef0c0, 0.45);
-    g.strokeRoundedRect(cx - 58, b.y + 62, 116, 32, 16);
+    g.strokeRoundedRect(cx - cw / 2, b.y + 76 * k, cw, ch, ch / 2);
     // A card per upgrade row, sized to the gap between rows.
-    const rh = Math.min(46, (this.rowGap || 46) - 4);
+    const rh = Math.min(46, (this.rowGap || 46) - 6 * k);
     for (const row of this.rows) {
       g.fillStyle(0x14382c, 0.92);
-      g.fillRoundedRect(b.x + 14, row.y - rh / 2, b.w - 28, rh, 12);
+      g.fillRoundedRect(b.x + 14 * k, row.y - rh / 2, b.w - 28 * k, rh, 12);
       g.lineStyle(1.5, 0x9fe3a0, 0.16);
-      g.strokeRoundedRect(b.x + 14, row.y - rh / 2, b.w - 28, rh, 12);
+      g.strokeRoundedRect(b.x + 14 * k, row.y - rh / 2, b.w - 28 * k, rh, 12);
     }
+    // The restart button, a pill in the swamp's greens ringed in gold.
+    const rb = this.restartBtn;
+    g.fillStyle(0x1d4a38, 0.95);
+    g.fillRoundedRect(rb.x - rb.w / 2, rb.y - rb.h / 2, rb.w, rb.h, rb.h / 2);
+    g.lineStyle(2, 0xf2c230, 0.75);
+    g.strokeRoundedRect(rb.x - rb.w / 2, rb.y - rb.h / 2, rb.w, rb.h, rb.h / 2);
   }
 
-  // The run summary stacked down the middle of the panel, whole above the
-  // band the touch controls sit in, within the side margins: the frog, the
-  // score and the best, the tallies, then two pill buttons side by side.
+  // The run summary stacked down the middle of the panel, whole above the band
+  // the touch controls sit in: the frog, the rank, the score and the best, the
+  // tallies, then two pill buttons. Its parts are measured in turn from the top
+  // and the whole column shrinks on a short screen, so none sits on another.
   layoutSummary() {
     const { w, h } = this;
     const area = h - (this.touch ? CONTROL_BAND : 0);
     const cx = w / 2;
-    const k = Phaser.Math.Clamp(Math.min(area / 620, w / 400), 0.5, 1.2);
+    const parts = [
+      ['frog', 120, 8],
+      ['badge', 44, 4],
+      ['rank', 16, 2],
+      ['score', 54, 4],
+      ['best', 20, 4],
+      ['new', 16, 10],
+      ['rows', 96, 18],
+      ['buttons', 52, 0]
+    ];
+    const need = parts.reduce((n, p) => n + p[1] + p[2], 0);
+    const k = Phaser.Math.Clamp(Math.min(area / (need + 16), w / 380), 0.5, 1.15);
+    let y = area / 2 - (need * k) / 2;
+    const slot = {};
+    for (const [key, hgt, gap] of parts) {
+      slot[key] = { top: y, mid: y + (hgt * k) / 2, h: hgt * k };
+      y += (hgt + gap) * k;
+    }
 
-    // The frog stays clear of the top edge, however short the panel is.
-    const frogScale = 1.8 * k;
-    const frogHalf = 28 * frogScale;
-    const frogY = Math.max(frogHalf + 4, area * 0.12);
-    this.sumFrog.setPosition(cx, frogY).setScale(frogScale);
-    // The rank's badge sits above the score, with its name under the badge.
-    this.badgeR = 20 * k;
-    this.badgeY = frogY + frogHalf + 16 * k + this.badgeR;
-    this.sumBadgeIcon.setPosition(cx, this.badgeY).setDisplaySize(this.badgeR * 1.1, this.badgeR * 1.1);
-    this.sumRank.setPosition(cx, this.badgeY + this.badgeR + 11 * k).setFontSize(`${Math.round(13 * k)}px`);
-    this.sumScore.setPosition(cx, area * 0.4).setFontSize(`${Math.round(54 * k)}px`);
-    this.sumBest.setPosition(cx, area * 0.49).setFontSize(`${Math.round(17 * k)}px`);
-    this.sumNew.setPosition(cx, area * 0.545).setFontSize(`${Math.round(13 * k)}px`);
+    // The frog at the top, drawn at the size its band has for it.
+    const frogScale = (slot.frog.h * 0.92) / 88;
+    this.sumFrog.setPosition(cx, slot.frog.mid).setScale(frogScale);
+    // The rank's badge, with its name in small gold under it.
+    this.badgeR = slot.badge.h * 0.45;
+    this.badgeY = slot.badge.mid;
+    const icon = this.badgeR * 1.1;
+    this.sumBadgeIcon.setPosition(cx, this.badgeY).setDisplaySize(icon, icon);
+    this.sumRank.setPosition(cx, slot.rank.mid).setFontSize(`${Math.round(13 * k)}px`);
+    // The score in large type, the best under it, and the new-best line.
+    this.sumScore.setPosition(cx, slot.score.mid).setFontSize(`${Math.round(40 * k)}px`);
+    this.sumBest.setPosition(cx, slot.best.mid).setFontSize(`${Math.round(16 * k)}px`);
+    this.sumNew.setPosition(cx, slot.new.mid).setFontSize(`${Math.round(12 * k)}px`);
 
     // A label on the left of each row and its number on the right.
-    const half = Math.min(w / 2 - 32, 165 * k);
+    const half = Math.min(w / 2 - 28, 150 * k);
+    const rowH = slot.rows.h / this.sumRows.length;
+    const size = `${Math.round(15 * k)}px`;
     this.sumRows.forEach((row, i) => {
-      const y = area * (0.63 + i * 0.085);
-      const size = `${Math.round(16 * k)}px`;
-      row.label.setPosition(cx - half, y).setFontSize(size);
-      row.value.setPosition(cx + half, y).setFontSize(size);
+      const ry = slot.rows.top + (i + 0.5) * rowH;
+      row.label.setPosition(cx - half, ry).setFontSize(size);
+      row.value.setPosition(cx + half, ry).setFontSize(size);
     });
 
+    // The two pills side by side, with their symbols drawn on them.
     const bw = Math.min(150 * k, (w - 96) / 2);
-    const bh = Math.min(52 * k, area * 0.11);
+    const bh = Math.min(52 * k, slot.buttons.h * 0.9);
     const gap = 16 * k;
-    const by = Math.min(area * 0.9, area - bh / 2 - 8);
+    const by = slot.buttons.mid;
     this.sumButtons = [
       { key: 'retry', x: cx - bw / 2 - gap / 2, y: by, w: bw, h: bh },
       { key: 'title', x: cx + bw / 2 + gap / 2, y: by, w: bw, h: bh }
     ];
-    const icon = bh * 0.55;
-    this.retryIcon.setPosition(this.sumButtons[0].x, by).setDisplaySize(icon, icon);
-    this.titleIcon.setPosition(this.sumButtons[1].x, by).setDisplaySize(icon, icon);
+    const s = bh * 0.55;
+    this.retryIcon.setPosition(this.sumButtons[0].x, by).setDisplaySize(s, s);
+    this.titleIcon.setPosition(this.sumButtons[1].x, by).setDisplaySize(s, s);
     this.drawSummary();
   }
 
@@ -412,7 +483,8 @@ export class HudScene extends Phaser.Scene {
       Phaser.Input.Keyboard.JustDown(this.key1),
       Phaser.Input.Keyboard.JustDown(this.key2),
       Phaser.Input.Keyboard.JustDown(this.key3),
-      Phaser.Input.Keyboard.JustDown(this.key4)
+      Phaser.Input.Keyboard.JustDown(this.key4),
+      Phaser.Input.Keyboard.JustDown(this.key5)
     ];
 
     if (pause) this.togglePause();
@@ -457,27 +529,36 @@ export class HudScene extends Phaser.Scene {
   render(swamp, st, over, paused) {
     this.bars.clear();
     if (st) {
+      // The bar is always the same length, and the frog's health fills that much
+      // of it: a frog with more health of its own loses a smaller part of the
+      // bar to the same bite, and the bar never grows past its place.
+      const max = st.maxHealth || 100;
+      const health = Phaser.Math.Clamp(st.health / max, 0, 1);
       this.bars.fillStyle(0x0b1a10, 0.6);
-      this.bars.fillRoundedRect(46, 18, 180, 16, 6);
-      this.bars.fillStyle(st.health > 40 ? 0x7ed957 : 0xf2a23a, 1);
-      this.bars.fillRect(46, 18, 180 * (st.health / 100), 16);
+      this.bars.fillRoundedRect(46, 18, HEALTH_W, 16, 6);
+      this.bars.fillStyle(health > 0.4 ? 0x7ed957 : 0xf2a23a, 1);
+      this.bars.fillRect(46, 18, HEALTH_W * health, 16);
       // The breath meter shows under the health bar while the frog is under.
       if (st.breath < 99.5) {
         this.bars.fillStyle(0x0b1a10, 0.6);
-        this.bars.fillRoundedRect(46, 36, 180, 8, 4);
+        this.bars.fillRoundedRect(46, 36, HEALTH_W, 8, 4);
         this.bars.fillStyle(0x6fd0e0, 1);
-        this.bars.fillRect(46, 36, 180 * (st.breath / 100), 8);
+        this.bars.fillRect(46, 36, HEALTH_W * (st.breath / 100), 8);
       }
     }
 
     this.bossBar.clear();
     const boss = swamp.boss;
-    // The bullfrog's bar sits under the minimap while it is alive.
+    // The bullfrog's bar sits under the minimap while it is alive. It is always
+    // the same length, like the frog's own: the boss has more health at every
+    // level, so a tongue hit takes a smaller part of the bar and it never grows.
     if (boss && !boss.dead) {
+      const max = boss.maxHp || boss.def.hp;
+      const health = Phaser.Math.Clamp(boss.hp / max, 0, 1);
       this.bossBar.fillStyle(0x0b1a10, 0.6);
       this.bossBar.fillRoundedRect(this.mapX, this.bossY, MAP, 10, 4);
       this.bossBar.fillStyle(0xc0462e, 1);
-      this.bossBar.fillRect(this.mapX, this.bossY, MAP * (boss.hp / boss.maxHp), 10);
+      this.bossBar.fillRect(this.mapX, this.bossY, MAP * health, 10);
       this.bossLv.setText(`Lv ${boss.level}`).setVisible(true);
       this.bossLv.setPosition(this.mapX - 6, this.bossY + 5);
     } else if (st && !over) {
@@ -542,8 +623,6 @@ export class HudScene extends Phaser.Scene {
       });
     }
     this.best.setText(`Best ${st ? st.best : 0}`);
-    const alert = st ? Math.min(5, Math.floor(st.heat / 20)) : 0;
-    this.stars.forEach((s, i) => s.setAlpha(i < alert ? 1 : 0.2));
     if (st) {
       const night = st.phase === 'night';
       this.phaseIcon.setTexture(night ? 'icon-moon' : 'icon-sun').setDisplaySize(20, 20);
@@ -577,33 +656,39 @@ export class HudScene extends Phaser.Scene {
     this.ctrl.clear();
     const under = !!st && st.diving;
     if (this.touch) {
+      const r = this.btnR || 32;
+      const joy = this.joyR || 48;
       this.ctrl.lineStyle(2, 0x9fe3a0, 0.5);
       this.ctrl.fillStyle(0x1d3b33, 0.45);
-      this.ctrl.fillCircle(this.joyX, this.joyY, 60);
-      this.ctrl.strokeCircle(this.joyX, this.joyY, 60);
+      this.ctrl.fillCircle(this.joyX, this.joyY, joy);
+      this.ctrl.strokeCircle(this.joyX, this.joyY, joy);
       this.ctrl.fillStyle(0x9fe3a0, 0.5);
-      this.ctrl.fillCircle(this.joyX + this.joy.x * JOY_R, this.joyY + this.joy.y * JOY_R, 20);
+      this.ctrl.fillCircle(
+        this.joyX + this.joy.x * joy * 0.78,
+        this.joyY + this.joy.y * joy * 0.78,
+        joy * 0.35
+      );
       this.ctrl.fillStyle(0x1d3b33, 0.45);
-      this.ctrl.fillCircle(this.tongueX, this.tongueY, 38);
-      this.ctrl.strokeCircle(this.tongueX, this.tongueY, 38);
-      this.ctrl.fillCircle(this.hopX, this.hopY, 32);
-      this.ctrl.strokeCircle(this.hopX, this.hopY, 32);
+      this.ctrl.fillCircle(this.tongueX, this.tongueY, r + 5);
+      this.ctrl.strokeCircle(this.tongueX, this.tongueY, r + 5);
+      this.ctrl.fillCircle(this.hopX, this.hopY, r);
+      this.ctrl.strokeCircle(this.hopX, this.hopY, r);
       this.ctrl.fillStyle(under ? 0x3f8fbf : 0x1d3b33, 0.45);
-      this.ctrl.fillCircle(this.diveX, this.diveY, 32);
-      this.ctrl.strokeCircle(this.diveX, this.diveY, 32);
+      this.ctrl.fillCircle(this.diveX, this.diveY, r);
+      this.ctrl.strokeCircle(this.diveX, this.diveY, r);
       // The wound lash shows on the tongue button: a warm glow filling it, and a
       // ring of dots round it that light up as the tongue winds back.
       const wound = st ? st.charge || 0 : 0;
       if (wound > 0) {
         this.ctrl.fillStyle(0xf2c230, 0.16 + 0.3 * wound);
-        this.ctrl.fillCircle(this.tongueX, this.tongueY, 10 + 26 * wound);
+        this.ctrl.fillCircle(this.tongueX, this.tongueY, (r + 5) * (0.5 + 0.5 * wound));
       }
       const dots = 12;
       const lit = Math.round(wound * dots);
       for (let i = 0; i < dots; i++) {
         const a = -Math.PI / 2 + (i / dots) * Math.PI * 2;
-        const x = this.tongueX + Math.cos(a) * 47;
-        const y = this.tongueY + Math.sin(a) * 47;
+        const x = this.tongueX + Math.cos(a) * (r + 13);
+        const y = this.tongueY + Math.sin(a) * (r + 13);
         this.ctrl.fillStyle(i < lit ? 0xf2c230 : 0x9fe3a0, i < lit ? 1 : 0.3);
         this.ctrl.fillCircle(x, y, i < lit ? 3 : 2);
       }
@@ -619,9 +704,7 @@ export class HudScene extends Phaser.Scene {
     if (paused) {
       this.msgTitle.setText('Paused');
       this.msgSub.setText(
-        this.touch
-          ? 'Tap a row to buy an upgrade. Tap elsewhere to resume.'
-          : 'Press 1 to 4 to buy an upgrade. P resumes.'
+        this.touch ? 'Tap a row to buy it.\nTap outside to resume.' : 'Press 1 to 5 to buy it.\nP resumes.'
       );
     }
     this.renderSummary(st, over);
@@ -631,11 +714,13 @@ export class HudScene extends Phaser.Scene {
     this.drawPauseMenu(menu);
     this.gemIcon.setVisible(menu);
     this.gemLine.setVisible(menu);
+    this.section.setVisible(menu);
     this.pips.clear();
     this.rows.forEach((row) => {
       row.label.setVisible(menu);
       row.cost.setVisible(menu);
     });
+    this.restartLabel.setVisible(menu);
     if (menu) {
       this.gemLine.setText(String(st.gems));
       this.rows.forEach((row) => {
@@ -643,16 +728,17 @@ export class HudScene extends Phaser.Scene {
         const isLure = row.key === 'lure';
         const level = isLure ? st.lure : st.upgrades[row.key];
         const max = isLure ? MAX_LURE : MAX_LEVEL;
+        const u = this.menuK || 1;
         for (let j = 0; j < max; j++) {
-          const px = this.pipX + j * 24;
+          const px = this.pipX + j * 24 * u;
           if (j < level) {
             this.pips.fillStyle(isLure ? 0xfff27a : 0x7ef0c0, 1);
-            this.pips.fillCircle(px, row.y, 7);
+            this.pips.fillCircle(px, row.y, 7 * u);
             this.pips.fillStyle(0xffffff, 0.5);
-            this.pips.fillCircle(px - 2, row.y - 2, 2.2);
+            this.pips.fillCircle(px - 2 * u, row.y - 2 * u, 2.2 * u);
           } else {
             this.pips.lineStyle(1.5, isLure ? 0xfff27a : 0x7ef0c0, 0.4);
-            this.pips.strokeCircle(px, row.y, 6);
+            this.pips.strokeCircle(px, row.y, 6 * u);
           }
         }
         const cost = isLure ? lureCost(level) : upgradeCost(level);
@@ -702,11 +788,20 @@ export class HudScene extends Phaser.Scene {
     if (st !== this.runState) {
       this.runState = st;
       this.tipTime = 7;
+      this.tip.setText(QUEST);
     } else if (boss && boss !== this.bossRef) {
       this.tipTime = 7;
+      this.tip.setText(QUEST);
     }
     this.bossRef = boss;
     if (this.tipTime > 0) this.tipTime -= Math.min(delta / 1000, 0.05);
+  }
+
+  // A line of the swamp's own, said in the tip for a few seconds: what has just
+  // happened, such as a lily found or a life given back.
+  say(text, seconds = 5) {
+    this.tip.setText(text);
+    this.tipTime = seconds;
   }
 
   // The swamp's terrain as a small map. Redrawn only when a new swamp starts.
@@ -746,20 +841,30 @@ export class HudScene extends Phaser.Scene {
       return;
     }
     if (st.paused) {
-      const row = this.rows.find((r) => Math.abs(p.y - r.y) < 22 && Math.abs(p.x - this.w / 2) < 170);
+      // The restart button starts the swamp again; a row buys its upgrade, and a
+      // tap anywhere else on the card closes the pause.
+      const rb = this.restartBtn;
+      if (rb && Math.abs(p.x - rb.x) < rb.w / 2 && Math.abs(p.y - rb.y) < rb.h / 2 + 4) {
+        this.restart();
+        return;
+      }
+      const row = this.rows.find(
+        (r) => Math.abs(p.y - r.y) < (this.rowGap || 46) / 2 && Math.abs(p.x - this.w / 2) < 170
+      );
       if (row) this.buyRow(swamp, this.rows.indexOf(row));
       else this.togglePause();
       return;
     }
     if (!this.touch) return;
-    if (inCircle(p, this.diveX, this.diveY, 40)) {
+    const r = this.btnR || 32;
+    if (inCircle(p, this.diveX, this.diveY, r * 1.3)) {
       this.diveId = p.id;
-    } else if (inCircle(p, this.tongueX, this.tongueY, 44)) {
+    } else if (inCircle(p, this.tongueX, this.tongueY, (r + 5) * 1.3)) {
       // Held down it winds the lash back; letting it go lashes out.
       this.lashId = p.id;
-    } else if (inCircle(p, this.hopX, this.hopY, 36)) {
+    } else if (inCircle(p, this.hopX, this.hopY, r * 1.2)) {
       intent.hop = true;
-    } else if (inCircle(p, this.joyX, this.joyY, 68)) {
+    } else if (inCircle(p, this.joyX, this.joyY, (this.joyR || 48) * 1.15)) {
       this.joyId = p.id;
       this.moveJoy(p);
     }
