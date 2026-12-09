@@ -191,12 +191,54 @@ export class HudScene extends Phaser.Scene {
       .setDepth(11)
       .setVisible(false);
     this.pips = this.add.graphics().setDepth(11);
-    // The restart button, under the upgrade rows: it starts the swamp again.
-    this.restartBtn = { x: 0, y: 0, w: 0, h: 0 };
-    this.restartLabel = this.add
-      .text(0, 0, 'Restart game', { fontFamily: FONT, fontSize: '16px', fontStyle: '700', color: '#eef8e8' })
+    // The restart button sits in the corner of the card, a small round ring, so a
+    // tap meant for the card's edge can never start the run again by mistake. It
+    // asks before it does.
+    this.restartBtn = { x: 0, y: 0, r: 0 };
+    this.restartIcon = this.add
+      .image(0, 0, 'icon-rotate-ccw')
+      .setTint(0xd9f5c5)
+      .setDepth(12)
+      .setVisible(false);
+    // The how-to-play button, in the card's other corner, opens the instructions.
+    this.helpBtn = { x: 0, y: 0, r: 0 };
+    this.helpIcon = this.add
+      .image(0, 0, 'icon-book-open')
+      .setTint(0xd9f5c5)
+      .setDepth(12)
+      .setVisible(false);
+    this.confirming = false;
+    this.confirmGfx = this.add.graphics().setDepth(12);
+    this.confirmTitle = this.add
+      .text(0, 0, 'Restart the run?', {
+        fontFamily: FONT,
+        fontSize: '26px',
+        fontStyle: '700',
+        color: '#eef8e8'
+      })
       .setOrigin(0.5)
-      .setDepth(11)
+      .setDepth(12)
+      .setVisible(false);
+    this.confirmSub = this.add
+      .text(0, 0, 'This swamp starts again from the beginning.', {
+        fontFamily: FONT,
+        fontSize: '14px',
+        color: '#b7d9b0',
+        align: 'center'
+      })
+      .setOrigin(0.5)
+      .setDepth(12)
+      .setVisible(false);
+    this.confirmButtons = [];
+    this.confirmYes = this.add
+      .text(0, 0, 'Restart', { fontFamily: FONT, fontSize: '16px', fontStyle: '700', color: '#12241b' })
+      .setOrigin(0.5)
+      .setDepth(12)
+      .setVisible(false);
+    this.confirmNo = this.add
+      .text(0, 0, 'Cancel', { fontFamily: FONT, fontSize: '16px', fontStyle: '700', color: '#eef8e8' })
+      .setOrigin(0.5)
+      .setDepth(12)
       .setVisible(false);
     // A quiet heading over the rows, so the card reads from the top down.
     this.section = this.add
@@ -235,6 +277,7 @@ export class HudScene extends Phaser.Scene {
     this.key5 = kb.addKey(Phaser.Input.Keyboard.KeyCodes.FIVE);
     this.keyDive = kb.addKey('C');
     this.keyMute = kb.addKey('M');
+    this.keyHelp = kb.addKey('H');
 
     this.input.on('pointerdown', this.onDown, this);
     this.input.on('pointermove', this.onMove, this);
@@ -306,13 +349,23 @@ export class HudScene extends Phaser.Scene {
     const cx = w / 2;
     const area = h - (this.touch ? CONTROL_BAND : 0);
     const bw = Math.min(w - 36, 360);
-    const need = 470;
+    const need = 396;
     const k = Phaser.Math.Clamp((area - 32) / need, 0.68, 1);
     const bh = need * k;
     const top = area / 2 - bh / 2;
     this.menuK = k;
     this.menuBox = { x: cx - bw / 2, y: top, w: bw, h: bh };
     this.msgTitle.setPosition(cx, top + 32 * k).setFontSize(`${Math.round(30 * k)}px`);
+    // The restart button, small in the card's top-right corner, clear of its edge.
+    this.restartBtn = { x: cx + bw / 2 - 30 * k, y: top + 32 * k, r: 17 * k };
+    this.restartIcon
+      .setPosition(this.restartBtn.x, this.restartBtn.y)
+      .setDisplaySize(19 * k, 19 * k);
+    // How to play sits in the other corner, a match for it.
+    this.helpBtn = { x: cx - bw / 2 + 30 * k, y: top + 32 * k, r: 17 * k };
+    this.helpIcon
+      .setPosition(this.helpBtn.x, this.helpBtn.y)
+      .setDisplaySize(19 * k, 19 * k);
     this.gemIcon.setPosition(cx - 40 * k, top + 93 * k).setDisplaySize(18 * k, 18 * k);
     this.gemLine.setPosition(cx - 22 * k, top + 93 * k).setFontSize(`${Math.round(16 * k)}px`);
     this.section
@@ -320,8 +373,8 @@ export class HudScene extends Phaser.Scene {
       .setFontSize(`${Math.round(11 * k)}px`)
       .setLetterSpacing(Math.max(1, 2 * k));
     this.pipX = cx + 10 * k;
-    // The rows fill the card between the heading and the restart button, so they
-    // always fit however short the screen is.
+    // The rows fill the card between the heading and the hint at its foot, so
+    // they always fit however short the screen is.
     const first = top + 162 * k;
     const last = top + 338 * k;
     this.rowGap = (last - first) / Math.max(1, this.rows.length - 1);
@@ -330,15 +383,34 @@ export class HudScene extends Phaser.Scene {
       row.label.setPosition(this.menuBox.x + 22 * k, row.y).setFontSize(`${Math.round(16 * k)}px`);
       row.cost.setPosition(this.menuBox.x + bw - 22 * k, row.y).setFontSize(`${Math.round(14 * k)}px`);
     });
-    // The restart button sits under the rows, clear of them, in a pill across
-    // the card, and the hint is said under it at the card's foot.
-    const rbH = 36 * k;
-    this.restartBtn = { x: cx, y: top + 392 * k, w: bw - 56 * k, h: rbH };
-    this.restartLabel.setPosition(cx, this.restartBtn.y).setFontSize(`${Math.round(16 * k)}px`);
     this.msgSub
-      .setPosition(cx, top + 444 * k)
+      .setPosition(cx, top + 374 * k)
       .setFontSize(`${Math.round(14 * k)}px`)
       .setWordWrapWidth(bw - 44 * k);
+
+    // The card that asks before the run is started again, over the pause card.
+    const cbw = Math.min(w - 48, 320);
+    const cbh = 220 * k;
+    const ctop = area / 2 - cbh / 2;
+    this.confirmBox = { x: cx - cbw / 2, y: ctop, w: cbw, h: cbh };
+    this.confirmTitle.setPosition(cx, ctop + 44 * k).setFontSize(`${Math.round(26 * k)}px`);
+    this.confirmSub
+      .setPosition(cx, ctop + 96 * k)
+      .setFontSize(`${Math.round(14 * k)}px`)
+      .setWordWrapWidth(cbw - 48 * k);
+    const btnW = Math.min(120 * k, (cbw - 60) / 2);
+    const btnH = 44 * k;
+    const btnY = ctop + cbh - 44 * k;
+    this.confirmButtons = [
+      { key: 'restart', x: cx - btnW / 2 - 8 * k, y: btnY, w: btnW, h: btnH },
+      { key: 'cancel', x: cx + btnW / 2 + 8 * k, y: btnY, w: btnW, h: btnH }
+    ];
+    this.confirmYes
+      .setPosition(this.confirmButtons[0].x, btnY)
+      .setFontSize(`${Math.round(16 * k)}px`);
+    this.confirmNo
+      .setPosition(this.confirmButtons[1].x, btnY)
+      .setFontSize(`${Math.round(16 * k)}px`);
   }
 
   // The pause card: a soft shadow, a dark green panel with a gold rule under the
@@ -373,12 +445,43 @@ export class HudScene extends Phaser.Scene {
       g.lineStyle(1.5, 0x9fe3a0, 0.16);
       g.strokeRoundedRect(b.x + 14 * k, row.y - rh / 2, b.w - 28 * k, rh, 12);
     }
-    // The restart button, a pill in the swamp's greens ringed in gold.
+    // The restart button: a small round ring in the card's corner.
     const rb = this.restartBtn;
-    g.fillStyle(0x1d4a38, 0.95);
-    g.fillRoundedRect(rb.x - rb.w / 2, rb.y - rb.h / 2, rb.w, rb.h, rb.h / 2);
-    g.lineStyle(2, 0xf2c230, 0.75);
-    g.strokeRoundedRect(rb.x - rb.w / 2, rb.y - rb.h / 2, rb.w, rb.h, rb.h / 2);
+    g.fillStyle(0x0b1a10, 0.8);
+    g.fillCircle(rb.x, rb.y, rb.r);
+    g.lineStyle(1.6, 0x9fe3a0, 0.5);
+    g.strokeCircle(rb.x, rb.y, rb.r);
+    // And how to play, in the other corner.
+    const hb = this.helpBtn;
+    g.fillStyle(0x0b1a10, 0.8);
+    g.fillCircle(hb.x, hb.y, hb.r);
+    g.lineStyle(1.6, 0x9fe3a0, 0.5);
+    g.strokeCircle(hb.x, hb.y, hb.r);
+  }
+
+  // The card that asks before the run is started again: a question, a line under
+  // it, and two buttons, one to start the swamp again and one to go back.
+  drawConfirm(show) {
+    const g = this.confirmGfx;
+    g.clear();
+    if (!show) return;
+    const b = this.confirmBox;
+    const k = this.menuK || 1;
+    g.fillStyle(0x04100a, 0.55);
+    g.fillRoundedRect(b.x - 4, b.y + 6, b.w + 8, b.h + 4, 26 * k);
+    g.fillStyle(0x102a20, 0.99);
+    g.fillRoundedRect(b.x, b.y, b.w, b.h, 22 * k);
+    g.lineStyle(2, 0x9fe3a0, 0.45);
+    g.strokeRoundedRect(b.x, b.y, b.w, b.h, 22 * k);
+    g.lineStyle(2, 0xf2c230, 0.32);
+    g.lineBetween(b.x + 24 * k, b.y + 66 * k, b.x + b.w - 24 * k, b.y + 66 * k);
+    for (const btn of this.confirmButtons) {
+      const gold = btn.key === 'restart';
+      g.fillStyle(gold ? 0xf2c230 : 0x1d4a38, 0.95);
+      g.fillRoundedRect(btn.x - btn.w / 2, btn.y - btn.h / 2, btn.w, btn.h, btn.h / 2);
+      g.lineStyle(2, gold ? 0xfff0b0 : 0x9fe3a0, 0.6);
+      g.strokeRoundedRect(btn.x - btn.w / 2, btn.y - btn.h / 2, btn.w, btn.h, btn.h / 2);
+    }
   }
 
   // The run summary stacked down the middle of the panel, whole above the band
@@ -489,11 +592,24 @@ export class HudScene extends Phaser.Scene {
 
     if (pause) this.togglePause();
     if (Phaser.Input.Keyboard.JustDown(this.keyMute)) this.toggleSound();
+    // How to play opens from the pause card by key as by a tap, and the run is
+    // left paused where it was.
+    if (paused && !this.confirming && Phaser.Input.Keyboard.JustDown(this.keyHelp)) {
+      sfx.tap();
+      this.scene.start('Instructions', { from: 'Hud' });
+      return;
+    }
     // The run summary's two ways on: escape for the title, anything else to
     // try the swamp again.
     if (over && esc) this.toTitle();
     else if (over && (retry || fire)) this.restart();
-    if (paused) buy.forEach((on, i) => on && this.buyRow(swamp, i));
+    // The restart button asks before it starts the swamp again, from the keyboard
+    // as from a tap, so a key pressed by mistake cannot lose the run.
+    if (paused && (retry || fire)) {
+      if (this.confirming) this.restart();
+      else this.confirming = true;
+    }
+    if (paused && !this.confirming) buy.forEach((on, i) => on && this.buyRow(swamp, i));
 
     if (playing) {
       const k = this.cursors;
@@ -699,8 +815,12 @@ export class HudScene extends Phaser.Scene {
     // summary there instead.
     const show = over || paused;
     this.dim.setVisible(show);
-    this.msgTitle.setVisible(paused);
-    this.msgSub.setVisible(paused);
+    // While it is being asked, the pause card is put away and only the question
+    // stands, so there is no row to tap by mistake.
+    const ask = paused && this.confirming;
+    const menu = paused && !!st && !ask;
+    this.msgTitle.setVisible(paused && !ask);
+    this.msgSub.setVisible(paused && !ask);
     if (paused) {
       this.msgTitle.setText('Paused');
       this.msgSub.setText(
@@ -710,17 +830,23 @@ export class HudScene extends Phaser.Scene {
     this.renderSummary(st, over);
 
     // The upgrade menu: its gem count, the pips of each level and its cost.
-    const menu = paused && !!st;
     this.drawPauseMenu(menu);
     this.gemIcon.setVisible(menu);
     this.gemLine.setVisible(menu);
     this.section.setVisible(menu);
+    this.restartIcon.setVisible(menu);
+    this.helpIcon.setVisible(menu);
     this.pips.clear();
     this.rows.forEach((row) => {
       row.label.setVisible(menu);
       row.cost.setVisible(menu);
     });
-    this.restartLabel.setVisible(menu);
+    // The question, over where the card was, with its two buttons.
+    this.drawConfirm(ask);
+    this.confirmTitle.setVisible(ask);
+    this.confirmSub.setVisible(ask);
+    this.confirmYes.setVisible(ask);
+    this.confirmNo.setVisible(ask);
     if (menu) {
       this.gemLine.setText(String(st.gems));
       this.rows.forEach((row) => {
@@ -841,11 +967,27 @@ export class HudScene extends Phaser.Scene {
       return;
     }
     if (st.paused) {
-      // The restart button starts the swamp again; a row buys its upgrade, and a
-      // tap anywhere else on the card closes the pause.
-      const rb = this.restartBtn;
-      if (rb && Math.abs(p.x - rb.x) < rb.w / 2 && Math.abs(p.y - rb.y) < rb.h / 2 + 4) {
-        this.restart();
+      // While the question stands, only its own button starts the run again: any
+      // other tap puts the question away, safe.
+      if (this.confirming) {
+        const on = this.confirmButtons.find(
+          (b) => Math.abs(p.x - b.x) < b.w / 2 + 4 && Math.abs(p.y - b.y) < b.h / 2 + 4
+        );
+        this.confirming = false;
+        if (on && on.key === 'restart') this.restart();
+        return;
+      }
+      // The restart button in the card's corner asks first, so a tap meant for
+      // the card's edge never starts the swamp again by mistake.
+      if (Math.hypot(p.x - this.restartBtn.x, p.y - this.restartBtn.y) < this.restartBtn.r + 8) {
+        this.confirming = true;
+        sfx.tap();
+        return;
+      }
+      // How to play opens the instructions, with the swamp left as it is.
+      if (Math.hypot(p.x - this.helpBtn.x, p.y - this.helpBtn.y) < this.helpBtn.r + 8) {
+        sfx.tap();
+        this.scene.start('Instructions');
         return;
       }
       const row = this.rows.find(
@@ -927,6 +1069,8 @@ export class HudScene extends Phaser.Scene {
     this.joyId = null;
     this.diveId = null;
     this.lashId = null;
+    // The question is put away with the pause, however it is closed.
+    this.confirming = false;
   }
 
   restart() {

@@ -33,7 +33,10 @@ export class BootScene extends Phaser.Scene {
       'volume-2',
       'volume-x',
       'play',
-      'trophy'
+      'trophy',
+      'book-open',
+      'chevron-left',
+      'chevron-right'
     ]);
     this.scene.start('Title');
   }

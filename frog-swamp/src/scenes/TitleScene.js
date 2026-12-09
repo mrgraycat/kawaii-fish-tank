@@ -107,6 +107,9 @@ export class TitleScene extends Phaser.Scene {
       .text(0, 0, 'Records', { fontFamily: FONT, fontSize: '15px', fontStyle: '700', color: '#eef8e8' })
       .setOrigin(0.5);
     this.tweens.add({ targets: this.buttonGfx, alpha: 0.84, duration: 1600, yoyo: true, repeat: -1 });
+    // The how-to-play button, round in the top-right corner.
+    this.helpGfx = this.add.graphics();
+    this.helpIcon = this.add.image(0, 0, 'icon-book-open').setDisplaySize(20, 20).setTint(0xeef8e8);
 
     this.hint = this.add
       .text(
@@ -139,11 +142,23 @@ export class TitleScene extends Phaser.Scene {
     };
     this.input.keyboard.on('keydown-SPACE', go);
     this.input.keyboard.on('keydown-ENTER', go);
-    // A tap on the records opens them, a tap on a swatch picks the frog's
-    // colour, and a tap anywhere else starts the hunt.
+    // H opens how to play, as the round book button in the corner does.
+    this.input.keyboard.on('keydown-H', () => {
+      if (this.started) return;
+      this.started = true;
+      sfx.tap();
+      this.scene.start('Instructions', { from: 'Title' });
+    });
+    // A tap on the records opens them, a tap on the how-to-play button opens the
+    // instructions, a tap on a swatch picks the frog's colour, and a tap anywhere
+    // else starts the hunt.
     this.input.on('pointerdown', (p) => {
       if (this.onRecords(p.x, p.y)) {
         this.scene.start('Records');
+        return;
+      }
+      if (this.onHelp(p.x, p.y)) {
+        this.scene.start('Instructions', { from: 'Title' });
         return;
       }
       const swatch = this.swatchAt(p.x, p.y);
@@ -167,6 +182,12 @@ export class TitleScene extends Phaser.Scene {
   onRecords(x, y) {
     const b = this.recordsBox;
     return !!b && x > b.x - 8 && x < b.x + b.w + 8 && y > b.y - 8 && y < b.y + b.h + 8;
+  }
+
+  // True when a point is on the how-to-play button in the top-right corner.
+  onHelp(x, y) {
+    if (this.helpX === undefined) return false;
+    return Math.hypot(x - this.helpX, y - this.helpY) < 32;
   }
 
   // The colour of the swatch under a point, if any.
@@ -268,6 +289,13 @@ export class TitleScene extends Phaser.Scene {
       .setDisplaySize(recH * 0.5, recH * 0.5);
     this.drawButtons();
 
+    // The how-to-play button sits in the corner, clear of the column.
+    const helpR = 22;
+    this.helpX = w - pad - helpR;
+    this.helpY = pad + helpR;
+    this.helpIcon.setPosition(this.helpX, this.helpY).setDisplaySize(helpR * 0.9, helpR * 0.9);
+    this.drawHelp();
+
     this.hint
       .setPosition(w / 2, slot.hint.mid)
       .setFontSize(`${Math.round(12 * k)}px`)
@@ -367,5 +395,19 @@ export class TitleScene extends Phaser.Scene {
     g.fillRoundedRect(r.x, r.y, r.w, r.h, r.h / 2);
     g.lineStyle(2, 0x9fe3a0, 0.4);
     g.strokeRoundedRect(r.x, r.y, r.w, r.h, r.h / 2);
+  }
+
+  // The round how-to-play button in the top-right corner, in the swamp's own
+  // greens and gold, so it reads as part of the screen.
+  drawHelp() {
+    const g = this.helpGfx;
+    g.clear();
+    if (this.helpX === undefined) return;
+    g.fillStyle(0x06120c, 0.45);
+    g.fillCircle(this.helpX, this.helpY + 2, 22);
+    g.fillStyle(0x1d3b33, 0.95);
+    g.fillCircle(this.helpX, this.helpY, 22);
+    g.lineStyle(2, 0x9fe3a0, 0.55);
+    g.strokeCircle(this.helpX, this.helpY, 22);
   }
 }
