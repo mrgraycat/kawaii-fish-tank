@@ -76,17 +76,47 @@ export class RecordsScene extends Phaser.Scene {
     this.h = h;
     this.closeX = w - 40;
     this.closeY = 44;
-    this.frog.setPosition(w / 2, h / 2 - 170);
-    this.title.setPosition(w / 2, h / 2 - 104);
+    // The screen is one column, measured from the top: the frog, the name, the
+    // four rows and the best rank. It shrinks as a whole on a short screen, so
+    // no part of it ever reaches over another.
+    const pad = 56;
+    const avail = h - pad * 2;
+    const parts = [
+      ['frog', 150, 10],
+      ['title', 40, 18],
+      ['rows', 4 * 44, 20],
+      ['rank', 22, 0]
+    ];
+    const need = parts.reduce((n, p) => n + p[1] + p[2], 0);
+    const k = Phaser.Math.Clamp(Math.min(avail / need, w / 380), 0.5, 1.1);
+    let y = pad + Math.max(0, (avail - need * k) / 2);
+    const slot = {};
+    for (const [key, hgt, gap] of parts) {
+      slot[key] = { top: y, mid: y + (hgt * k) / 2, h: hgt * k };
+      y += (hgt + gap) * k;
+    }
+
+    this.frog.setPosition(w / 2, slot.frog.mid).setScale((slot.frog.h * 0.9) / 88);
+    this.title.setPosition(w / 2, slot.title.mid).setFontSize(`${Math.round(30 * k)}px`);
+
+    // A label on the left of each row and its value in gold on the right.
+    const half = Math.min(w / 2 - 28, 150 * k);
+    const rowH = slot.rows.h / this.rows.length;
+    const size = `${Math.round(15 * k)}px`;
     this.rows.forEach((row, i) => {
-      const y = h / 2 - 44 + i * 46;
-      row.label.setPosition(w / 2 - 150, y);
-      row.value.setPosition(w / 2 + 150, y);
+      const ry = slot.rows.top + (i + 0.5) * rowH;
+      row.label.setPosition(w / 2 - half, ry).setFontSize(size);
+      row.value.setPosition(w / 2 + half, ry).setFontSize(size);
     });
-    // The rank line, centred under the rows.
-    const rankY = h / 2 - 44 + this.rows.length * 46 + 18;
-    this.rankIcon.setPosition(w / 2 - 42, rankY);
-    this.rankText.setPosition(w / 2 - 28, rankY);
+
+    // The best rank, its badge and its name centred together under the rows.
+    const badge = 20 * k;
+    this.rankText.setFontSize(`${Math.round(13 * k)}px`);
+    const total = badge + 8 * k + this.rankText.width;
+    const left = w / 2 - total / 2;
+    this.rankIcon.setPosition(left + badge / 2, slot.rank.mid).setDisplaySize(badge, badge);
+    this.rankText.setPosition(left + badge + 8 * k, slot.rank.mid);
+
     this.closeGfx.clear();
     this.closeGfx.fillStyle(0x1d3b33, 0.95);
     this.closeGfx.fillCircle(this.closeX, this.closeY, 22);
