@@ -6,6 +6,7 @@ import { TitleScene } from './scenes/TitleScene.js';
 import { SwampScene } from './scenes/SwampScene.js';
 import { HudScene } from './scenes/HudScene.js';
 import { RecordsScene } from './scenes/RecordsScene.js';
+import { InstructionsScene } from './scenes/InstructionsScene.js';
 import { themeValue } from './theme.js';
 import { installPortraitLock } from './portrait.js';
 
@@ -41,7 +42,9 @@ window.game = new Phaser.Game({
     activePointers: 3
   },
 
-  scene: [BootScene, TitleScene, RecordsScene, SwampScene, HudScene]
+  // The instructions go last, so that they are drawn over the paused swamp when
+  // they are opened from the pause card.
+  scene: [BootScene, TitleScene, RecordsScene, SwampScene, HudScene, InstructionsScene]
 });
 
 installPortraitLock(window.game);
