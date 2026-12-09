@@ -191,14 +191,16 @@ export class TitleScene extends Phaser.Scene {
     const avail = h - band - pad * 2;
     const parts = [
       ['hero', 190, 6],
-      ['kicker', 16, 2],
-      ['title', 48, 4],
-      ['tag', 18, 8],
+      ['kicker', 16, 8],
+      // The name is drawn with a stroke, and the line under it can wrap on a
+      // narrow phone, so those slots are taller than a single line of type.
+      ['title', 68, 10],
+      ['tag', 44, 10],
       ['best', 40, 14],
       ['colour', 54, 16],
       ['start', 56, 10],
       ['records', 40, 12],
-      ['hint', 44, 0]
+      ['hint', 52, 0]
     ];
     const need = parts.reduce((n, p) => n + p[1] + p[2], 0);
     const k = Phaser.Math.Clamp(avail / need, 0.44, 1.12);
