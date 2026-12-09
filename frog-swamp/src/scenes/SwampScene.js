@@ -261,9 +261,13 @@ export class SwampScene extends Phaser.Scene {
 
     this.physics.world.setBounds(0, 0, WORLD_W, WORLD_H);
     this.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
-    this.cameras.main.startFollow(this.frog, true, 0.12, 0.12);
-
     this.layout(this.scale.gameSize);
+    // The follow eases toward the frog, and the view used for culling is only
+    // refreshed when the camera renders. Sit on the frog and refresh that view
+    // first, or the opening cull hides the ground under the frog.
+    this.cameras.main.centerOn(this.frog.x, this.frog.y);
+    this.cameras.main.startFollow(this.frog, true, 0.12, 0.12);
+    this.cameras.main.preRender();
     this.scale.on('resize', this.layout, this);
     this.input.on('pointerdown', this.onTap, this);
     this.events.once('shutdown', this.onShutdown, this);
