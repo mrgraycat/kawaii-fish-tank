@@ -7,6 +7,7 @@ import { rankName, rankIcon } from '../ranks.js';
 import { sfx, isMuted, setMuted } from '../sound.js';
 import { frogTexture } from '../scores.js';
 import { barsOnly, setBarsOnly } from '../settings.js';
+import { onRewardMoment } from '../rewards.js';
 
 // The minimap's square, small enough to leave the swamp the screen while it is
 // still a map of what is close by.
@@ -285,6 +286,29 @@ export class HudScene extends Phaser.Scene {
     this.sumButtons = [];
     this.retryIcon = this.add.image(0, 0, 'icon-rotate-ccw').setTint(0xd9f5c5).setDepth(12).setVisible(false);
     this.titleIcon = this.add.image(0, 0, 'icon-home').setTint(0xd9f5c5).setDepth(12).setVisible(false);
+    // The optional reward on the run summary, one at a time: the offer in gold,
+    // and "No thanks" beside it. It is answered by these two taps alone, so no
+    // card of its own ever stops the run to ask.
+    this.rewardGfx = this.add.graphics().setDepth(11);
+    this.rewardBtn = { x: 0, y: 0, w: 0, h: 0 };
+    this.noThanksBtn = { x: 0, y: 0, w: 0, h: 0 };
+    this.rewardText = this.add
+      .text(0, 0, '', { fontFamily: FONT, fontSize: '13px', fontStyle: '700', color: '#12241b' })
+      .setOrigin(0.5)
+      .setDepth(12)
+      .setVisible(false);
+    this.noThanks = this.add
+      .text(0, 0, 'No thanks', { fontFamily: FONT, fontSize: '12px', fontStyle: '700', color: '#eef8e8' })
+      .setOrigin(0.5)
+      .setDepth(12)
+      .setVisible(false);
+    this.sumK = 1;
+    // The moment a reward is given is said in the tip, so nothing of it stands
+    // on the screen but the offer itself.
+    onRewardMoment(() => {
+      this.say('Bonus!', 2);
+      sfx.chime();
+    });
 
     // The pause screen's upgrade menu: the gem count, then a row per upgrade
     // with its pips of levels and what the next one costs.
@@ -391,6 +415,9 @@ export class HudScene extends Phaser.Scene {
     this.keyMute = kb.addKey('M');
     this.keyHelp = kb.addKey('H');
     this.keyView = kb.addKey('V');
+    // The optional reward of the run summary is answered from the keyboard as by
+    // a tap: yes, or no thanks.
+    this.keyNo = kb.addKey('N');
 
     this.input.on('pointerdown', this.onDown, this);
     this.input.on('pointermove', this.onMove, this);
@@ -662,10 +689,12 @@ export class HudScene extends Phaser.Scene {
       ['new', 16, 4],
       ['skin', 16, 10],
       ['rows', 96, 18],
+      ['reward', 48, 8],
       ['buttons', 52, 0]
     ];
     const need = parts.reduce((n, p) => n + p[1] + p[2], 0);
     const k = Phaser.Math.Clamp(Math.min(area / (need + 16), w / 380), 0.5, 1.15);
+    this.sumK = k;
     let y = area / 2 - (need * k) / 2;
     const slot = {};
     for (const [key, hgt, gap] of parts) {
@@ -700,6 +729,24 @@ export class HudScene extends Phaser.Scene {
       row.label.setPosition(cx - half, ry).setFontSize(size);
       row.value.setPosition(cx + half, ry).setFontSize(size);
     });
+
+    // The optional reward, above the two pills: the offer in gold, and "No thanks"
+    // beside it, side by side and clear of both.
+    const offerW = Math.min(206 * k, w - 118 * k);
+    const noW = Math.min(104 * k, (w - 40) / 3);
+    const rgap = 10 * k;
+    const rowW = offerW + rgap + noW;
+    const rx = cx - rowW / 2;
+    const rh = Math.min(42 * k, slot.reward.h * 0.86);
+    const ry = slot.reward.mid - rh / 2;
+    this.rewardBtn = { x: rx, y: ry, w: offerW, h: rh };
+    this.noThanksBtn = { x: rx + offerW + rgap, y: ry, w: noW, h: rh };
+    this.rewardText
+      .setPosition(rx + offerW / 2, ry + rh / 2)
+      .setFontSize(`${Math.round(13 * k)}px`);
+    this.noThanks
+      .setPosition(rx + offerW + rgap + noW / 2, ry + rh / 2)
+      .setFontSize(`${Math.round(12 * k)}px`);
 
     // The two pills side by side, with their symbols drawn on them.
     const bw = Math.min(150 * k, (w - 96) / 2);
@@ -767,9 +814,18 @@ export class HudScene extends Phaser.Scene {
     // V switches what the screen shows, as its pill on the pause card does.
     if (paused && !this.confirming && Phaser.Input.Keyboard.JustDown(this.keyView)) this.toggleView();
     // The run summary's two ways on: escape for the title, anything else to
-    // try the swamp again.
+    // try the swamp again. An optional reward standing on it is answered first,
+    // from the keyboard as by a tap: Space or Enter takes it, N turns it down.
+    const offer = over && swamp.offerKind ? swamp.offerKind() : null;
+    const no = Phaser.Input.Keyboard.JustDown(this.keyNo);
     if (over && esc) this.toTitle();
-    else if (over && (retry || fire)) this.restart();
+    else if (offer && no) {
+      sfx.tap();
+      swamp.declineOffer();
+    } else if (offer && (retry || fire)) {
+      sfx.tap();
+      swamp.takeOffer();
+    } else if (over && (retry || fire)) this.restart();
     // The restart button asks before it starts the swamp again, from the keyboard
     // as from a tap, so a key pressed by mistake cannot lose the run.
     if (paused && (retry || fire)) {
@@ -1048,6 +1104,9 @@ export class HudScene extends Phaser.Scene {
       );
     }
     this.renderSummary(st, over);
+    // The optional reward of the summary, over its two pills: the offer and the
+    // way to say no, each once in a run.
+    this.renderReward(swamp, st, over);
 
     // The challenge of this swamp and the setting of what the screen shows are
     // read before the card is drawn, so the challenge's panel is sized to the
@@ -1180,6 +1239,34 @@ export class HudScene extends Phaser.Scene {
     this.sumRows[2].value.setText(ranFor(st.runTime));
   }
 
+  // The optional reward on the summary: one offer at a time, the heart that gives
+  // the run back or the doubling of the gems it gathered, with "No thanks" beside
+  // it. Only these two buttons answer it, and a tap anywhere else on the summary
+  // is never taken as a yes.
+  renderReward(swamp, st, over) {
+    const kind = over && st ? swamp.offerKind() : null;
+    const show = !!kind;
+    this.rewardGfx.setVisible(show);
+    this.rewardText.setVisible(show);
+    this.noThanks.setVisible(show);
+    if (!show) return;
+    const b = this.rewardBtn;
+    const n = this.noThanksBtn;
+    const g = this.rewardGfx;
+    g.clear();
+    // The offer: gold, like the way into a run, with its words dark on it.
+    g.fillStyle(0xf2c230, 1);
+    g.fillRoundedRect(b.x, b.y, b.w, b.h, b.h / 2);
+    g.lineStyle(2, 0xfff0b0, 0.55);
+    g.strokeRoundedRect(b.x, b.y, b.w, b.h, b.h / 2);
+    // Saying no: the swamp's greens, so it is there and plainly not the offer.
+    g.fillStyle(0x14382c, 0.92);
+    g.fillRoundedRect(n.x, n.y, n.w, n.h, n.h / 2);
+    g.lineStyle(2, 0x9fe3a0, 0.4);
+    g.strokeRoundedRect(n.x, n.y, n.w, n.h, n.h / 2);
+    this.rewardText.setText(kind === 'revive' ? 'Revive with 1 heart' : "Double this run's gems");
+  }
+
   // A new swamp, or the bullfrog back a level higher, says what to do for a
   // few seconds, so the goal is always out in the open.
   sayQuest(swamp, st, delta) {
@@ -1237,6 +1324,22 @@ export class HudScene extends Phaser.Scene {
     }
     const st = swamp.state;
     if (st.over) {
+      // An optional reward stands on the summary: only its own two buttons answer
+      // it, so a tap meant for one of them is never taken as a yes.
+      if (swamp.offerKind()) {
+        const r = this.rewardBtn;
+        const n = this.noThanksBtn;
+        if (r && p.x > r.x - 4 && p.x < r.x + r.w + 4 && p.y > r.y - 4 && p.y < r.y + r.h + 4) {
+          sfx.tap();
+          swamp.takeOffer();
+          return;
+        }
+        if (n && p.x > n.x - 4 && p.x < n.x + n.w + 4 && p.y > n.y - 4 && p.y < n.y + n.h + 4) {
+          sfx.tap();
+          swamp.declineOffer();
+          return;
+        }
+      }
       // The summary's two buttons try again or go back to the title; a tap
       // anywhere else on the summary tries the swamp again.
       const on = this.sumButtons.find(

@@ -41,6 +41,7 @@ import { LESSONS, GROUND_LESSON, tutorialOn, finishTutorial } from '../tutorial.
 import { pickGoal } from '../challenge.js';
 import { setSeed, clearSeed } from '../seed.js';
 import { dailySeed, saveDaily } from '../daily.js';
+import { requestReward } from '../rewards.js';
 import { haptic } from '../haptics.js';
 import { sfx, loops } from '../sound.js';
 
@@ -213,6 +214,10 @@ export class SwampScene extends Phaser.Scene {
       charge: 0,
       // How far the hop is wound up, 0 to 1, which its own button shows.
       hopCharge: 0,
+      // The two optional rewards of the run, each offered once: a heart given
+      // back when the run is over, and the gems it gathered doubled.
+      reviveUsed: false,
+      doubleUsed: false,
       // Each bullfrog felled raises the level of the next one.
       bossLevel: level
     };
@@ -2065,5 +2070,90 @@ export class SwampScene extends Phaser.Scene {
     this.frog.setTint(0xff7070);
     this.cameras.main.flash(300, 90, 20, 20);
     this.tweens.add({ targets: this.frog, scale: 0.2, alpha: 0.5, duration: 500, ease: 'Back.easeIn' });
+  }
+
+  // The optional reward the run can still take, one at a time and each once: a
+  // heart given back when the run is over, then the gems it gathered doubled.
+  // It is offered on the summary, never as a card that stops the run on its own.
+  offerKind() {
+    const st = this.state;
+    if (!st || !st.over) return null;
+    if (!st.reviveUsed) return 'revive';
+    if (!st.doubleUsed) return 'gems';
+    return null;
+  }
+
+  // The reward was asked for: it is given when the request comes back with a
+  // yes, and the run is left exactly as it was when it does not. For now there
+  // is no ad behind the request, only a short moment.
+  takeOffer() {
+    const kind = this.offerKind();
+    if (!kind || this.rewarding) return;
+    this.rewarding = true;
+    requestReward(kind).then((won) => {
+      this.rewarding = false;
+      if (!won || this.offerKind() !== kind) return;
+      if (kind === 'revive') {
+        this.state.reviveUsed = true;
+        this.revive();
+      } else {
+        this.state.doubleUsed = true;
+        this.doubleGems();
+      }
+    });
+  }
+
+  // The offer was turned down: it is not asked again in this run, and the next
+  // one, if there is one, is offered in its place.
+  declineOffer() {
+    const kind = this.offerKind();
+    if (kind === 'revive') this.state.reviveUsed = true;
+    else if (kind === 'gems') this.state.doubleUsed = true;
+  }
+
+  // A heart was given back: the run carries on from this swamp with its score,
+  // its gems, its upgrades and the bullfrog's level, with full health. The frog
+  // comes back where it died, so it stands up again out of the water it fell in.
+  revive() {
+    const st = this.state;
+    this.registry.set('lives', 1);
+    this.registry.set('bossLevel', st.bossLevel);
+    st.lives = 1;
+    st.over = false;
+    st.newBest = false;
+    st.newSkin = '';
+    st.dailyBest = 0;
+    st.health = st.maxHealth;
+    // The frog comes back on the surface with its breath full, whatever it was
+    // doing when it was swallowed, so the run is not resumed half under water.
+    st.diving = false;
+    st.breath = 100;
+    this.tweens.killTweensOf(this.frog);
+    this.frog.setVelocity(0, 0);
+    this.frog.setAlpha(1);
+    this.frog.clearTint();
+    this.frog.setScale(frogScale(st.bossLevel));
+    haptic('chime');
+    sfx.chime();
+    this.say('A heart given back: the run goes on.', 4);
+  }
+
+  // The gems the run gathered are doubled, along with the gems left to spend, so
+  // the run's tally and the record it made are the better for it.
+  doubleGems() {
+    const st = this.state;
+    st.gems *= 2;
+    st.gemsFound *= 2;
+    // The records keep the better of what the run gathered.
+    recordRun({
+      score: st.score,
+      time: st.runTime,
+      gems: st.gemsFound,
+      eaten: st.eaten,
+      rank: st.rank
+    });
+    haptic('chime');
+    sfx.chime();
+    this.say('Bonus: the gems of the run are doubled.', 4);
   }
 }
