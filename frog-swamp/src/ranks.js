@@ -6,7 +6,7 @@ export const RANKS = [
   { name: 'Reedstalker', at: 1400, icon: 'bug' },
   { name: 'Mudlurker', at: 3000, icon: 'droplets' },
   { name: 'Swamp Lord', at: 5500, icon: 'flame' },
-  { name: 'Swamp King', at: 9000, icon: 'crown' }
+  { name: 'Swamp Boss', at: 9000, icon: 'crown' }
 ];
 
 const clampIndex = (i) => Math.max(0, Math.min(RANKS.length - 1, Number(i) || 0));

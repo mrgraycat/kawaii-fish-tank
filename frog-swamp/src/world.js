@@ -49,11 +49,13 @@ function noise(seed, x, y) {
 }
 
 // terrain[row][col] is 'deep', 'shallow', 'mud' or 'moss'. Every other swamp
-// is a cypress maze instead of an open bog.
+// is a cypress maze instead of an open bog. A Daily Swamp is dealt its layout
+// from the day's seed instead, so everyone playing it that day gets the same one.
 let run = 0;
 
-export function buildTerrain() {
-  return run++ % 2 === 0 ? openBog() : cypressMaze();
+export function buildTerrain(seeded = false) {
+  const alternate = run++ % 2 === 0;
+  return (seeded ? Math.random() < 0.5 : alternate) ? openBog() : cypressMaze();
 }
 
 function openBog() {

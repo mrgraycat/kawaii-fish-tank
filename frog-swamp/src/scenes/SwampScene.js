@@ -32,15 +32,23 @@ import {
   addMosquito,
   MOSQUITO_PER_CLOUD
 } from '../creatures.js';
-import { loadBest, saveBest, recordRun, loadColour } from '../scores.js';
+import { loadBest, saveBest, recordRun, loadRecords, frogTexture } from '../scores.js';
+import { SKINS, skinFor, loadSkinKey } from '../skins.js';
 import { rankFor } from '../ranks.js';
 import { ANIMS } from '../art.js';
 import { MAX_LEVEL, MAX_LURE, upgradeCost, lureCost } from '../upgrades.js';
+import { LESSONS, GROUND_LESSON, tutorialOn, finishTutorial } from '../tutorial.js';
+import { pickGoal } from '../challenge.js';
+import { setSeed, clearSeed } from '../seed.js';
+import { dailySeed, saveDaily } from '../daily.js';
 import { haptic } from '../haptics.js';
 import { sfx, loops } from '../sound.js';
 
 const FONT = '-apple-system, system-ui, sans-serif';
 const TONGUE_RANGE = 200;
+// How far the snout is from the middle of the frog, at its own size: the tongue
+// leaves the mouth from there, scaled with the frog as it grows.
+const MOUTH = 20;
 // Holding the lash winds the tongue back for up to CHARGE_TIME seconds. A fully
 // wound lash reaches CHARGE_REACH times as far and flies as much faster, and it
 // takes CHARGE_COOL seconds longer to come back to the mouth. The hum of the
@@ -50,6 +58,21 @@ const CHARGE_TIME = 0.9;
 const CHARGE_REACH = 1.2;
 const CHARGE_COOL = 0.45;
 const CHARGE_WAKE = 0.2;
+// A hop drives the frog in one direction for HOP_TIME seconds at HOP_SPEED times
+// its walking speed, and it cannot hop again for HOP_COOL seconds. Held down, the
+// hop winds back for up to HOP_WIND seconds: a wound one leaps longer, faster and
+// for longer, and takes HOP_CHARGE_COOL seconds more before the next, so the
+// frog cannot leap across the swamp without paying for it.
+const HOP_TIME = 0.32;
+const HOP_COOL = 0.9;
+const HOP_SPEED = 2.4;
+const HOP_WIND = 0.8;
+const HOP_CHARGE_TIME = 0.3;
+const HOP_CHARGE_COOL = 0.5;
+const HOP_CHARGE_SPEED = 1.2;
+// The hop hums and shows its ring once it has been held past this, so a quick
+// tap of its button is still the quick hop it always was.
+const HOP_WAKE = 0.22;
 const ALL_GROUND = ['mud', 'moss', 'shallow', 'deep'];
 // Every level the frog reaches brings a few more of these, so the swamp grows
 // harder as the run goes on; the food it feeds on grows too, but far slower, so
@@ -135,7 +158,13 @@ export class SwampScene extends Phaser.Scene {
 
   create() {
     this.ready = false;
-    this.terrain = buildTerrain();
+    // A Daily Swamp is dealt from the day's seed, so its ground, its creatures
+    // and its weather are the same for everyone playing it that day. Every other
+    // run asks the device for its own random, so it is different every time.
+    this.daily = !!this.registry.get('daily');
+    if (this.daily) setSeed(this.registry.get('seed') || dailySeed());
+    else clearSeed();
+    this.terrain = buildTerrain(this.daily);
     // Three lives per run. A life spent keeps the run's progress, and the
     // bullfrog's level, so the run only restarts at level one once they are gone.
     if (this.registry.get('lives') === undefined) this.registry.set('lives', 3);
@@ -182,12 +211,35 @@ export class SwampScene extends Phaser.Scene {
       lureTime: 0,
       // How far the lash is wound up, 0 to 1, which the on-screen button shows.
       charge: 0,
+      // How far the hop is wound up, 0 to 1, which its own button shows.
+      hopCharge: 0,
       // Each bullfrog felled raises the level of the next one.
       bossLevel: level
     };
     this.hopTimer = 0;
     this.hopCool = 0;
     this.hopDir = 0;
+    // How far the next hop is wound, whether it is being held hard enough to
+    // hum, and how fast and how long the leap it has wound will be.
+    this.hopWound = 0;
+    this.windingHop = false;
+    this.hopFull = false;
+    this.hopSpeed = HOP_SPEED;
+    // The guided first run: the lesson being taught, or -1 once there is nothing
+    // left to teach. It must be set before the creatures are placed, since the
+    // swamp keeps its predators away until the ground has been taught.
+    // The guided first run is taught in a swamp of the player's own: the day's
+    // swamp is dealt as it is, with no lesson card over it.
+    this.lesson = !this.daily && tutorialOn() ? (this.registry.get('lesson') ?? 0) : -1;
+    this.lessonTime = 0;
+    this.lessonWater = false;
+    this.lessonLand = false;
+    // The challenge of this swamp: one short goal, shown under the score, and
+    // picked again whenever a level begins. The guided first run is left to its
+    // lessons, and its first goal is picked when the last lesson is done.
+    this.challenge = null;
+    this.challengeLast = '';
+    if (this.lesson < 0) this.newChallenge();
     this.tongueCool = 0;
     this.tongue = null;
     // The lash's wind-up: how far it is wound, and whether it has been held
@@ -238,6 +290,12 @@ export class SwampScene extends Phaser.Scene {
     this.wakes = [];
     this.wakeCool = 0;
     this.wakeGfx = this.add.graphics().setDepth(1);
+    // The eye bumps of a frog under the water, and the rings spreading from
+    // where it went under: the only parts of it left above the surface.
+    this.eyeGfx = this.add.graphics().setDepth(6);
+    this.diveCool = 0;
+    // The wind-up of a hop, drawn at the frog's feet while its button is held.
+    this.hopGfx = this.add.graphics().setDepth(7);
 
     // A tone between the mud and the deep water, so the ground's soft edges at
     // the very edge of the world fade into something that belongs there.
@@ -284,9 +342,11 @@ export class SwampScene extends Phaser.Scene {
     this.ready = false;
     this.scale.off('resize', this.layout, this);
     this.input.off('pointerdown', this.onTap, this);
-    // The rain and swim loops belong to the swamp, so they go quiet with it.
+    // The rain and swim loops belong to the swamp, so they go quiet with it, and
+    // the day's seed goes with them: nothing else on the device is dealt from it.
     loops.setRain(0);
     loops.setSwim(0);
+    clearSeed();
   }
 
   layout({ width, height }) {
@@ -523,15 +583,15 @@ export class SwampScene extends Phaser.Scene {
     }
   }
 
-  // The prefix of the chosen frog's textures: '' for green, 'blue-' or 'brown-'.
+  // The prefix of the chosen skin's textures: '' for the plain green frog, or
+  // the skin's own, such as 'mottled-'.
   frogPrefix() {
-    const colour = loadColour();
-    return colour === 'green' ? '' : `${colour}-`;
+    return skinFor(loadSkinKey()).prefix;
   }
 
-  // The texture of the frog in the colour the player picked on the title screen.
+  // The texture of the frog in the skin the player picked on the title screen.
   frogKey() {
-    return `${this.frogPrefix()}frog`;
+    return frogTexture();
   }
 
   createFrog() {
@@ -556,10 +616,39 @@ export class SwampScene extends Phaser.Scene {
     return count;
   }
 
+  // Everything the swamp holds: the food it lives on, and the predators that
+  // hunt the food. The guided first run's opening swamp is food only, so that a
+  // new player learns the tongue before anything can bite them.
   placeCreatures() {
     this.creatures = [];
+    this.placeFood();
+    if (!this.predatorsAway()) this.placePredators();
+  }
+
+  placeFood() {
     const spawn = { x: WORLD_W / 2, y: WORLD_H / 2 };
     for (const { kind, count, on, clear } of PLAN) {
+      if (PREDATOR_KINDS.has(kind)) continue;
+      for (let i = 0; i < this.kindCount(kind, count); i++) {
+        const avoid = clear ? { ...spawn, r: clear } : null;
+        const p = randomPoint(this.terrain, on, avoid);
+        if (p) this.creatures.push(createCreature(this, kind, p.x, p.y));
+      }
+    }
+    // Rivals in different colours share the same food, far more of them than
+    // there were: a swamp is busy with frogs hunting the same bugs.
+    for (let i = 0; i < 8; i++) {
+      for (const v of RIVAL_VARIANTS) spawnRival(this, v);
+    }
+  }
+
+  // Every predator the swamp keeps: the leeches, snakes and gators of the plan,
+  // one bullfrog, the herons, the duck and her line, the turtles, and the
+  // clouds of mosquitoes.
+  placePredators() {
+    const spawn = { x: WORLD_W / 2, y: WORLD_H / 2 };
+    for (const { kind, count, on, clear } of PLAN) {
+      if (!PREDATOR_KINDS.has(kind)) continue;
       for (let i = 0; i < this.kindCount(kind, count); i++) {
         const avoid = clear ? { ...spawn, r: clear } : null;
         const p = randomPoint(this.terrain, on, avoid);
@@ -570,18 +659,20 @@ export class SwampScene extends Phaser.Scene {
     this.placeBoss();
     for (let i = 0; i < this.kindCount('heron', HERONS); i++) this.placeHeron();
     spawnDuck(this);
-    // Rivals in different colours share the same food, far more of them than
-    // there were: a swamp is busy with frogs hunting the same bugs.
-    for (let i = 0; i < 8; i++) {
-      for (const v of RIVAL_VARIANTS) spawnRival(this, v);
-    }
-    // Snapping turtles lie half buried in the mud and moss.
+    // Snapping turtles lie half buried in the mud and moss, and paddle the water.
     for (let i = 0; i < this.kindCount('turtle', TURTLES); i++) {
-      const p = randomPoint(this.terrain, ['mud', 'moss'], { ...spawn, r: 200 });
+      const p = randomPoint(this.terrain, ALL_GROUND, { ...spawn, r: 200 });
       if (p) this.creatures.push(spawnTurtle(this, p.x, p.y));
     }
     // Clouds of mosquitoes hang over the shallows.
     spawnMosquitoes(this);
+  }
+
+  // True while the guided first run keeps every predator away: until the lesson
+  // about the ground has shown the player where they are safe and where they are
+  // slow. Nothing can bite them before that, and nothing is respawned.
+  predatorsAway() {
+    return this.lesson >= 0 && this.lesson <= GROUND_LESSON;
   }
 
   // Mosquito clouds drift across the swamp, turning away from the edges.
@@ -710,11 +801,14 @@ export class SwampScene extends Phaser.Scene {
 
   // Food and predators come back as they are eaten or killed, so the swamp
   // never empties. Food returns anywhere, but a predator never appears by the frog.
+  // While the guided first run keeps the predators away, only the food comes back.
   respawnCreatures(dt) {
     this.spawnTimer -= dt;
     if (this.spawnTimer > 0) return;
     this.spawnTimer = RESPAWN_SECONDS;
+    const away = this.predatorsAway();
     for (const { kind, count, on } of PLAN) {
+      if (away && PREDATOR_KINDS.has(kind)) continue;
       if (this.creatures.filter((c) => c.kind === kind).length >= this.kindCount(kind, count)) continue;
       const food = kind === 'fly' || kind === 'dragonfly' || kind === 'firefly' || kind === 'beetle';
       const avoid = food ? null : { x: this.frog.x, y: this.frog.y, r: 380 };
@@ -722,8 +816,8 @@ export class SwampScene extends Phaser.Scene {
       if (p) this.creatures.push(createCreature(this, kind, p.x, p.y));
     }
     // Turtles keep to their own number, and never appear by the frog.
-    if (this.creatures.filter((c) => c.kind === 'turtle').length < this.kindCount('turtle', TURTLES)) {
-      const p = randomPoint(this.terrain, ['mud', 'moss'], { x: this.frog.x, y: this.frog.y, r: 380 });
+    if (!away && this.creatures.filter((c) => c.kind === 'turtle').length < this.kindCount('turtle', TURTLES)) {
+      const p = randomPoint(this.terrain, ALL_GROUND, { x: this.frog.x, y: this.frog.y, r: 380 });
       if (p) this.creatures.push(spawnTurtle(this, p.x, p.y));
     }
     // A rival frog taken by a predator is replaced by another one, until the
@@ -732,7 +826,8 @@ export class SwampScene extends Phaser.Scene {
     const wanted = RIVAL_VARIANTS.length * 8;
     if (rivals < wanted) spawnRival(this, RIVAL_VARIANTS[rivals % RIVAL_VARIANTS.length]);
     // A mosquito cloud thickens back up as its numbers are swept up.
-    for (const cloud of this.mosquitoClouds) {
+    if (away) return;
+    for (const cloud of this.mosquitoClouds || []) {
       const n = this.creatures.filter((c) => c.kind === 'mosquito' && c.cloud === cloud).length;
       if (n < MOSQUITO_PER_CLOUD) addMosquito(this, cloud);
     }
@@ -769,7 +864,80 @@ export class SwampScene extends Phaser.Scene {
   bossDefeated() {
     this.boss = null;
     this.bossTimer = BOSS_RETURN;
+    // The challenge of felling the bullfrog is decided by the felling itself:
+    // from the water it is done, from the land it is quietly lost.
+    const ch = this.challenge;
+    if (ch && ch.key === 'boss') {
+      if (isWater(terrainAt(this.terrain, this.frog.x, this.frog.y))) this.completeChallenge();
+      else this.failChallenge();
+    }
     this.state.bossLevel += 1;
+    // A new level of the swamp begins, and with it a new challenge.
+    this.newChallenge();
+  }
+
+  // A new level begins with one challenge of its own, picked at random and never
+  // the one that has just been decided. The guided first run keeps its lessons
+  // to itself, and its first goal is picked when the last of them is done. The
+  // challenge is said once at the foot of the screen, and after that it is read
+  // on the pause card, so it never takes up the playfield.
+  newChallenge() {
+    if (this.lesson >= 0) return;
+    const goal = pickGoal(this.challengeLast);
+    this.challengeLast = goal.key;
+    this.challenge = { ...goal, count: 0, night: false };
+    // The goal is said once at the foot of the screen. The first one of a run is
+    // picked before the HUD is built, so it is said a moment later, once the tip
+    // is there to say it.
+    if (this.ready) this.say(`Challenge: ${goal.text}`, 6);
+    else this.time.delayedCall(1200, () => this.say(`Challenge: ${goal.text}`, 6));
+  }
+
+  // A challenge that can no longer be done is cleared without a word: a lost
+  // goal is never held against the player.
+  failChallenge() {
+    this.challenge = null;
+  }
+
+  // The challenge is done: a gold line says so at the foot of the screen, and its
+  // gems are given at once, counted with the gems the run has gathered.
+  completeChallenge() {
+    const ch = this.challenge;
+    if (!ch) return;
+    this.challenge = null;
+    this.state.gems += ch.gems;
+    this.state.gemsFound += ch.gems;
+    this.say(`Challenge complete · +${ch.gems} gems`, 5);
+    haptic('chime');
+    sfx.chime();
+    this.popText(this.frog.x, this.frog.y - 26, `+${ch.gems} gems`);
+  }
+
+  // What the challenge is counting: the creatures eaten, and the chain they are
+  // eaten in. The night and the bullfrog are counted where they happen.
+  challengeEaten(kind) {
+    const ch = this.challenge;
+    if (!ch) return;
+    if (ch.key === 'flies' && kind === 'fly') {
+      ch.count += 1;
+      if (ch.count >= 10) this.completeChallenge();
+    } else if (ch.key === 'dragonflies' && kind === 'dragonfly') {
+      ch.count += 1;
+      if (ch.count >= 3) this.completeChallenge();
+    } else if (ch.key === 'chain') {
+      ch.count += 1;
+      if (ch.count >= 8) this.completeChallenge();
+    }
+  }
+
+  // What the pause card says of the challenge: its goal, how far the run has got
+  // with it, and what it pays. Nothing of it stays on the playfield. The HUD reads
+  // this rather than a property of its own, so the two never disagree.
+  challengeInfo() {
+    const ch = this.challenge;
+    if (!ch) return null;
+    const of = { flies: 10, dragonflies: 3, chain: 8 }[ch.key];
+    return { text: ch.text, gems: ch.gems, progress: of ? `${Math.min(ch.count, of)}/${of}` : '' };
   }
 
   // The herons stand in the shallows, well away from the frog's spot, and one
@@ -840,11 +1008,41 @@ export class SwampScene extends Phaser.Scene {
   }
 
   // The frog's legs tell you what it is doing: crawling on the mud, paddling in
-  // open water, gathering and stretching out in a hop, or tucked in at rest.
+  // open water, gathering and stretching out in a hop, or tucked in at rest. Its
+  // size is its own: a slow breath swells it at rest, and under the water it is
+  // smaller and darker, with only its eye bumps left above the surface.
   animateFrog() {
     const frog = this.frog;
     // Sorted by its y, so a tree above it hides it and one below it is hidden.
     frog.setDepth(worldDepth(frog.y));
+    // The hop's own stretch and squash is tweened over this, so it is not set
+    // while the frog is in the air.
+    const base = frogScale(this.state.bossLevel) * (this.state.diving ? 0.8 : 1);
+    if (this.hopTimer <= 0) {
+      const breathe = 1 + 0.02 * Math.sin((this.time.now / 1000) * 2.2);
+      frog.setScale(base * breathe);
+    }
+    // Under the water only the eye bumps stand above the surface: they are drawn
+    // over the dimmed body, so the frog is still seen where it went under.
+    const eyes = this.eyeGfx;
+    eyes.clear();
+    if (this.state.diving) {
+      eyes.setDepth(frog.depth + 0.6);
+      const a = this.facing;
+      const s = frog.scaleX || 1;
+      const front = MOUTH * s * 0.8;
+      for (const side of [-1, 1]) {
+        const x = frog.x + Math.cos(a) * front - Math.sin(a) * side * 7.5 * s;
+        const y = frog.y + Math.sin(a) * front + Math.cos(a) * side * 7.5 * s;
+        // The frog's gold eye in its dark rim, with the pupil looking ahead.
+        eyes.fillStyle(0x18200e, 0.85);
+        eyes.fillCircle(x, y, 4.6 * s);
+        eyes.fillStyle(0xe8b93a, 1);
+        eyes.fillCircle(x, y, 3.5 * s);
+        eyes.fillStyle(0x0b0f08, 1);
+        eyes.fillCircle(x + Math.cos(a) * 1.2 * s, y + Math.sin(a) * 1.2 * s, 1.5 * s);
+      }
+    }
     // The lure drifts ahead of the frog, wherever it is heading.
     const lure = this.lureAt();
     if (lure) this.lureSprite.setPosition(lure.x, lure.y);
@@ -951,15 +1149,50 @@ export class SwampScene extends Phaser.Scene {
       st.breath = Math.min(100, st.breath + BREATH_REFILL * dt);
     }
     frog.setAlpha(diving ? 0.35 : 1);
+    // Rings spread out from where the frog went under, now and then, so its
+    // going under and coming up are seen on the surface.
+    if (diving) {
+      this.diveCool -= dt;
+      if (this.diveCool <= 0) {
+        this.diveCool = 0.75;
+        this.diveRipple(frog.x, frog.y);
+      }
+    } else {
+      this.diveCool = 0;
+    }
 
     this.hopTimer -= dt;
     this.hopCool -= dt;
     this.tongueCool -= dt;
 
+    // Letting the hop go leaps with whatever wind it has gathered. Held down, it
+    // winds back while the frog is on the ground and off its cooldown, and hums
+    // once it has been held past a moment, so a quick tap is still a quick hop.
     if (intent.hop) {
       intent.hop = false;
-      this.hop();
+      const wound = this.hopWound;
+      this.hopWound = 0;
+      this.windingHop = false;
+      this.hop(wound);
     }
+    if (intent.hopCharge && this.hopTimer <= 0 && this.hopCool <= 0) {
+      if (this.hopWound >= HOP_WAKE && !this.windingHop) {
+        this.windingHop = true;
+        haptic('charge');
+        sfx.wind();
+      }
+      this.hopWound = Math.min(1, this.hopWound + dt / HOP_WIND);
+      if (this.hopWound >= 1 && !this.hopFull) {
+        this.hopFull = true;
+        haptic('tick');
+      }
+    } else if (!intent.hopCharge) {
+      this.hopWound = 0;
+      this.windingHop = false;
+      this.hopFull = false;
+    }
+    st.hopCharge = this.hopWound;
+    this.drawHopWind();
     // Letting the lash go sends it out with whatever wind it has gathered. This
     // is read before the wind-up below, since the let-go drops the hold in the
     // same frame it fires.
@@ -970,6 +1203,8 @@ export class SwampScene extends Phaser.Scene {
       this.winding = false;
       this.woundFull = false;
       this.fireTongue(this.facing, wound);
+      // A lash that was wound up is the third lesson done, however it was let go.
+      if (this.lesson === 2 && wound > 0.3) this.nextLesson();
     }
     // Held down, the lash winds back, but only while the tongue is at rest and
     // off its cooldown. It hums once it has been held past a moment, so a quick
@@ -1007,7 +1242,7 @@ export class SwampScene extends Phaser.Scene {
       if (this.hopTimer > 0) {
         vx = Math.cos(this.hopDir);
         vy = Math.sin(this.hopDir);
-        speed *= 2.4;
+        speed *= this.hopSpeed || HOP_SPEED;
       } else if (vx || vy) {
         this.facing = Math.atan2(vy, vx);
       }
@@ -1036,8 +1271,16 @@ export class SwampScene extends Phaser.Scene {
     }
 
     // A felled bullfrog comes back a minute later, somewhere new, and the frog
-    // grows to match the level it starts.
-    if (!this.boss) {
+    // grows to match the level it starts. While the guided first run keeps the
+    // predators away, nothing is brought back at all: the swamp is food only
+    // until the ground has been taught.
+    const away = this.predatorsAway();
+    if (away) {
+      this.bossTimer = BOSS_RETURN;
+      this.heronTimer = HERON_RETURN;
+      this.duckReturn = DUCK_RETURN;
+    }
+    if (!this.boss && !away) {
       this.bossTimer -= dt;
       if (this.bossTimer <= 0) {
         if (this.placeBoss(true)) this.growFrog();
@@ -1068,14 +1311,14 @@ export class SwampScene extends Phaser.Scene {
       this.duck = null;
       this.duckReturn = DUCK_RETURN;
     }
-    if (!this.duck) {
+    if (!this.duck && !away) {
       this.duckReturn -= dt;
       if (this.duckReturn <= 0 && !spawnDuck(this)) this.duckReturn = 5;
     }
 
     // A felled heron flies off, and another flies in somewhere else later.
     const herons = this.creatures.filter((c) => c.kind === 'heron' && !c.dead).length;
-    if (herons < this.kindCount('heron', HERONS)) {
+    if (!away && herons < this.kindCount('heron', HERONS)) {
       this.heronTimer -= dt;
       if (this.heronTimer <= 0) {
         this.placeHeron();
@@ -1096,11 +1339,84 @@ export class SwampScene extends Phaser.Scene {
     }
     st.chainTime -= dt;
     if (st.chainTime <= 0) st.chain = 0;
+    // A chain that lapses spoils the challenge of chaining eight.
+    const goal = this.challenge;
+    if (goal && goal.key === 'chain' && goal.count > 0 && st.chainTime <= 0) this.failChallenge();
 
     st.phaseTime -= dt;
     if (st.phaseTime <= 0) this.togglePhase();
     this.nightShade.setAlpha(st.night * 0.45);
     this.updateWeather(dt, frog);
+    // The guided first run is taught as the run goes, one lesson at a time.
+    this.updateLesson(dt);
+  }
+
+  // The guided first run: each lesson waits until the player has done the thing
+  // it teaches, and only then is the next one said. Moving, the ground, diving
+  // and the bullfrog are read here; the lash and the wind-up are read where
+  // they happen.
+  updateLesson(dt) {
+    if (this.lesson < 0) return;
+    const st = this.state;
+    const m = intent.move;
+    const water = isWater(terrainAt(this.terrain, this.frog.x, this.frog.y));
+    switch (this.lesson) {
+      case 0:
+        // Drag the pad, or hold a key, until the frog has clearly moved.
+        if (m.x || m.y) this.lessonTime += dt;
+        else this.lessonTime = 0;
+        if (this.lessonTime > 0.4) this.nextLesson();
+        break;
+      case GROUND_LESSON:
+        // Both grounds, so the frog has felt how differently they carry it.
+        if (water) this.lessonWater = true;
+        else this.lessonLand = true;
+        if (this.lessonWater && this.lessonLand) this.nextLesson();
+        break;
+      case 4:
+        // Under the surface, where nothing in the swamp can find the frog.
+        if (st.diving) this.nextLesson();
+        break;
+      case 5:
+        // The bullfrog found by following the crown arrow at the edge of the
+        // view: it is the last thing taught, and the swamp goes on as it was.
+        if (
+          this.boss &&
+          !this.boss.dead &&
+          Phaser.Geom.Rectangle.Contains(this.cameras.main.worldView, this.boss.sprite.x, this.boss.sprite.y)
+        ) {
+          this.nextLesson();
+        }
+        break;
+    }
+  }
+
+  // The lesson is done: the next is said, and once the last is done the
+  // lessons are never shown again. The run carries on as it was, with nothing
+  // reset.
+  nextLesson() {
+    this.lesson += 1;
+    this.lessonTime = 0;
+    this.lessonWater = false;
+    this.lessonLand = false;
+    if (this.lesson >= LESSONS.length) {
+      this.lesson = -1;
+      finishTutorial();
+      // The swamp's challenges begin once the lessons are done.
+      this.newChallenge();
+      return;
+    }
+    sfx.tap();
+    haptic('tick');
+    // The predators of the swamp arrive with the lesson about the ground, so
+    // the run goes on from a swamp of food to the swamp it really is.
+    if (this.lesson === GROUND_LESSON + 1) this.placePredators();
+  }
+
+  // The line the HUD says at the top of the screen, while a lesson is being
+  // taught. It is empty once the guided first run is over.
+  get lessonHint() {
+    return this.lesson >= 0 ? LESSONS[this.lesson] || '' : '';
   }
 
   // Weather changes on its own: a spell of rain sheets down for about a
@@ -1181,6 +1497,12 @@ export class SwampScene extends Phaser.Scene {
     } else {
       for (const c of this.creatures) if (c.night) fadeAway(this, c);
     }
+    // The challenge of surviving a night runs from its nightfall to its dawn.
+    const goal = this.challenge;
+    if (goal && goal.key === 'night') {
+      if (toNight) goal.night = true;
+      else if (goal.night) this.completeChallenge();
+    }
   }
 
   spawnNightFireflies() {
@@ -1193,19 +1515,49 @@ export class SwampScene extends Phaser.Scene {
     }
   }
 
-  hop() {
+  // A hop is a quick leap of HOP_TIME in the direction the frog is holding, or
+  // its facing if it is holding nothing. Wound up, it leaps further, faster and
+  // for longer, and takes a moment longer before the next one.
+  hop(wound = 0) {
     if (this.hopCool > 0 || this.hopTimer > 0 || this.state.over) return;
     const m = intent.move;
     this.hopDir = m.x || m.y ? Math.atan2(m.y, m.x) : this.facing;
     this.facing = this.hopDir;
-    this.hopTimer = 0.32;
-    this.hopCool = 0.9;
+    this.hopTimer = HOP_TIME + HOP_CHARGE_TIME * wound;
+    this.hopCool = HOP_COOL + HOP_CHARGE_COOL * wound;
+    this.hopSpeed = HOP_SPEED + HOP_CHARGE_SPEED * wound;
     sfx.hop();
-    this.tweens.add({ targets: this.frog, scale: 1.3, duration: 160, yoyo: true });
+    haptic(wound > 0.3 ? 'charge' : 'tick');
+    this.tweens.add({ targets: this.frog, scale: 1.3 + 0.25 * wound, duration: 160, yoyo: true });
   }
 
+  // The hop's wind-up at the frog's feet: a ring of dots that fills as it is
+  // held, the same as the ring the on-screen hop button shows.
+  drawHopWind() {
+    const g = this.hopGfx;
+    g.clear();
+    const k = this.hopWound || 0;
+    if (k <= 0) return;
+    const dots = 12;
+    const lit = Math.round(k * dots);
+    for (let i = 0; i < dots; i++) {
+      const a = -Math.PI / 2 + (i / dots) * Math.PI * 2;
+      const x = this.frog.x + Math.cos(a) * 30;
+      const y = this.frog.y + Math.sin(a) * 30;
+      g.fillStyle(i < lit ? 0xf2c230 : 0x9fe3a0, i < lit ? 1 : 0.35);
+      g.fillCircle(x, y, i < lit ? 3.2 : 2.2);
+    }
+    // A glow gathering under the frog while the leap is wound.
+    g.fillStyle(0xf2c230, 0.08 + 0.16 * k);
+    g.fillCircle(this.frog.x, this.frog.y, 26 * k + 6);
+  }
+
+  // Where the tongue leaves the frog: the front tip of its head, out from the
+  // snout and never from the middle of its body, so the lash looks as though it
+  // comes out of its mouth. The mouth follows the frog as it turns and grows.
   mouth(angle) {
-    return { x: this.frog.x + Math.cos(angle) * 16, y: this.frog.y + Math.sin(angle) * 16 };
+    const d = MOUTH * (this.frog.scaleX || 1);
+    return { x: this.frog.x + Math.cos(angle) * d, y: this.frog.y + Math.sin(angle) * d };
   }
 
   tongueTip(tg) {
@@ -1220,6 +1572,27 @@ export class SwampScene extends Phaser.Scene {
 
   tongueBack() {
     return 700 * (1 + 0.4 * this.state.upgrades.return);
+  }
+
+  // The rings a frog leaves on the surface as it goes under: one after another,
+  // spreading out over the water and fading as they go.
+  diveRipple(x, y) {
+    const g = this.add.graphics().setDepth(worldDepth(y) + 0.2);
+    this.tweens.addCounter({
+      from: 0,
+      to: 1,
+      duration: 900,
+      ease: 'Quad.easeOut',
+      onUpdate: (tw) => {
+        const k = tw.getValue();
+        g.clear();
+        g.lineStyle(2, 0xd8f0e8, 0.5 * (1 - k));
+        g.strokeCircle(x, y, 6 + 26 * k);
+        g.lineStyle(1.4, 0xd8f0e8, 0.3 * (1 - k));
+        g.strokeCircle(x, y, 3 + 16 * k);
+      },
+      onComplete: () => g.destroy()
+    });
   }
 
   grabRadius(c) {
@@ -1429,8 +1802,12 @@ export class SwampScene extends Phaser.Scene {
 
   // A lash let out with no wind is the quick flick it has always been. One let
   // out wound up reaches further and flies faster, and comes back more slowly.
+  // The frog turns to face the lash as it goes, so the tongue leaves the snout
+  // and the frog is looking at what it strikes.
   fireTongue(angle, wound = 0) {
     if (this.tongue || this.tongueCool > 0 || this.state.over) return;
+    this.facing = angle;
+    this.frog.setRotation(angle + Math.PI / 2);
     const power = 1 + CHARGE_REACH * wound;
     this.tongue = { angle, len: 0, phase: 'out', grab: null, power, wound };
     haptic('lash');
@@ -1470,12 +1847,22 @@ export class SwampScene extends Phaser.Scene {
 
     const tip = this.tongueTip(tg);
     if (tg.grab) tg.grab.sprite.setPosition(tip.x, tip.y);
+    // Out of the snout and never the middle of the body: a pink lash, thick at
+    // the mouth and tapering to a round, sticky tip that snaps straight back.
     const m = this.mouth(tg.angle);
+    const mid = {
+      x: m.x + Math.cos(tg.angle) * tg.len * 0.35,
+      y: m.y + Math.sin(tg.angle) * tg.len * 0.35
+    };
     this.tongueGfx.clear();
-    this.tongueGfx.lineStyle(3 + 2 * tg.wound, 0xff6f8e, 1);
-    this.tongueGfx.lineBetween(m.x, m.y, tip.x, tip.y);
+    this.tongueGfx.lineStyle(7 + 3 * tg.wound, 0xff6f8e, 1);
+    this.tongueGfx.lineBetween(m.x, m.y, mid.x, mid.y);
+    this.tongueGfx.lineStyle(4 + 2 * tg.wound, 0xff8fa6, 1);
+    this.tongueGfx.lineBetween(mid.x, mid.y, tip.x, tip.y);
     this.tongueGfx.fillStyle(0xff6f8e, 1);
-    this.tongueGfx.fillCircle(tip.x, tip.y, 5 + 3 * tg.wound);
+    this.tongueGfx.fillCircle(tip.x, tip.y, 6 + 3 * tg.wound);
+    this.tongueGfx.fillStyle(0xffd0dc, 0.9);
+    this.tongueGfx.fillCircle(tip.x - 1.6, tip.y - 1.6, 2.2 + tg.wound);
   }
 
   // What the tip of the lash takes as it goes out: the golden lily first, then
@@ -1572,6 +1959,9 @@ export class SwampScene extends Phaser.Scene {
     if (st.over || st.continuing) return;
     st.chain = 0;
     st.chainTime = 0;
+    // A bite spoils the challenge of eating flies unbitten, and one of chaining.
+    const goal = this.challenge;
+    if (goal && (goal.key === 'flies' || goal.key === 'chain')) this.failChallenge();
     this.cameras.main.shake(140, 0.006);
     haptic('bite');
     sfx.bite();
@@ -1605,6 +1995,8 @@ export class SwampScene extends Phaser.Scene {
     st.chain = st.chainTime > 0 ? Math.min(CHAIN_MAX, st.chain + 1) : 1;
     st.chainTime = CHAIN_SECONDS;
     this.award(points * st.chain, x, y);
+    // The first lash that takes a creature is the second lesson done.
+    if (this.lesson === 1) this.nextLesson();
   }
 
   popText(x, y, text) {
@@ -1633,6 +2025,9 @@ export class SwampScene extends Phaser.Scene {
       this.registry.set('score', st.score);
       this.registry.set('gems', st.gems);
       this.registry.set('upgrades', st.upgrades);
+      // The lessons carry on in the swamp that follows, so a life spent in the
+      // middle of them does not start them again.
+      this.registry.set('lesson', this.lesson);
       this.frog.setVelocity(0, 0);
       this.frog.setTint(0xff7070);
       this.cameras.main.flash(300, 90, 20, 20);
@@ -1650,8 +2045,10 @@ export class SwampScene extends Phaser.Scene {
       saveBest(st.score);
     }
     // The run's rank comes from its score, the bullfrog level it reached and
-    // what it ate, and it goes into the records with the run's tallies.
+    // what it ate, and it goes into the records with the run's tallies. A rank
+    // the device had never reached unlocks that rank's skin of the frog.
     st.rank = rankFor(st.score, st.bossLevel, st.eaten);
+    const before = loadRecords().rank;
     recordRun({
       score: st.score,
       time: st.runTime,
@@ -1659,6 +2056,9 @@ export class SwampScene extends Phaser.Scene {
       eaten: st.eaten,
       rank: st.rank
     });
+    st.newSkin = st.rank > before ? SKINS[st.rank].name : '';
+    // A Daily Swamp keeps a best score of its own for the day it is played on.
+    st.dailyBest = this.daily ? saveDaily(st.score) : 0;
     haptic('bite');
     sfx.death();
     this.frog.setVelocity(0, 0);

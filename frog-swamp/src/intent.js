@@ -2,7 +2,15 @@
 // swamp reads it, so gameplay never looks at a device.
 
 // `charge` is held down to wind the lash back; `fire` is the one-shot let-go.
-export const intent = { move: { x: 0, y: 0 }, fire: false, charge: false, hop: false, dive: false };
+// `hopCharge` is held down to wind a hop; `hop` is the one-shot let-go.
+export const intent = {
+  move: { x: 0, y: 0 },
+  fire: false,
+  charge: false,
+  hop: false,
+  hopCharge: false,
+  dive: false
+};
 
 // This Home Screen build always shows the on-screen controls, including when
 // the same URL is opened on a desktop.

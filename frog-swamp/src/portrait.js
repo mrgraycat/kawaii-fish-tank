@@ -18,6 +18,7 @@ export function installPortraitLock(game) {
     intent.fire = false;
     intent.charge = false;
     intent.hop = false;
+    intent.hopCharge = false;
     intent.dive = false;
     if (!game.isBooted || !game.scene.isActive('Hud')) return;
     game.scene.getScene('Hud').releasePointers();
