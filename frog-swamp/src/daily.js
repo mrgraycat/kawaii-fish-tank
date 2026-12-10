@@ -1,0 +1,40 @@
+// The Daily Swamp: one swamp a day, the same for everyone who plays it that day,
+// and a best score of its own that is forgotten when the day changes.
+const BEST_KEY = 'frog-swamp-daily';
+
+const num = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+};
+
+// Today, told apart as a number: 20260812. It is the day's seed too, so every
+// player's swamp is dealt from the same one.
+export function today() {
+  const d = new Date();
+  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+}
+
+export const dailySeed = () => today();
+
+// The best score of today's Daily Swamp, or 0 when the day has not been played
+// yet: yesterday's is forgotten, not carried on.
+export function dailyBest() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(BEST_KEY) || '{}') || {};
+    return saved.day === today() ? num(saved.best) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// A daily run has ended: today's best is raised if the run beat it, and the day
+// is written with it so a new day starts from nothing.
+export function saveDaily(score) {
+  const best = Math.max(dailyBest(), num(score));
+  try {
+    localStorage.setItem(BEST_KEY, JSON.stringify({ day: today(), best }));
+  } catch {
+    // Storage is unavailable: today's best lasts until the page is closed.
+  }
+  return best;
+}

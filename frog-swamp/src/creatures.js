@@ -882,11 +882,13 @@ function hurtRival(swamp, r) {
   });
 }
 
-// A turtle walks the mud and moss very slowly, and bites hard if it catches the
-// frog. It has no tongue to reach with: it has to close on it first, and then it
-// rests a moment before it can bite again.
+// A turtle walks the mud and moss and paddles the water, very slowly, and bites
+// hard if it catches the frog. It has no tongue to reach with: it has to close on
+// it first, and then it rests a moment before it can bite again.
 const TURTLE_SEEK = 300;
 const TURTLE_PACE = 12;
+// In the water it paddles slower than it walks, carrying its shell.
+const TURTLE_SWIM = 0.7;
 const TURTLE_REACH = 22;
 const TURTLE_BITE = 30;
 const TURTLE_BITE_TIME = 0.3;
@@ -905,18 +907,22 @@ function turtle(swamp, c, dt, dist) {
     if (c.phaseT <= 0) c.phase = 'wait';
     return;
   }
-  // It walks at the nearest frog, slowly, out on the mud and moss.
+  // It is slowest in the water, where it paddles under the weight of its shell.
+  const wet = isWater(terrainAt(swamp.terrain, s.x, s.y));
+  const pace = wet ? TURTLE_PACE * TURTLE_SWIM : TURTLE_PACE;
+  // It goes at the nearest frog, slowly, over the land or through the water.
   const prey = nearestPrey(swamp, c, TURTLE_SEEK);
   if (prey && c.cool <= 0) {
     const a = Phaser.Math.Angle.Between(s.x, s.y, prey.x, prey.y);
     s.rotation = a;
     const reach = Phaser.Math.Distance.Between(s.x, s.y, prey.x, prey.y);
     if (reach > TURTLE_REACH) {
-      // One slow step, kept to the mud and moss it walks on.
-      const step = Math.min(reach - TURTLE_REACH, TURTLE_PACE * dt);
+      // One slow step, on whatever ground it is on: the mud, the moss, the
+      // shallows or the deep water.
+      const step = Math.min(reach - TURTLE_REACH, pace * dt);
       const nx = s.x + Math.cos(a) * step;
       const ny = s.y + Math.sin(a) * step;
-      if (isLand(terrainAt(swamp.terrain, nx, ny))) {
+      if (nx > 0 && nx < WORLD_W && ny > 0 && ny < WORLD_H) {
         s.x = nx;
         s.y = ny;
       }
@@ -931,9 +937,9 @@ function turtle(swamp, c, dt, dist) {
     swamp.tweens.add({ targets: s, scale: s.scale * 1.2, duration: 90, yoyo: true });
     return;
   }
-  // Nothing to go for, it wanders very slowly over the mud and moss.
+  // Nothing to go for, it wanders very slowly over the land and the water.
   if (c.timer <= 0) wander(c, 0.25);
-  move(swamp, c, dt, isLand);
+  move(swamp, c, dt);
 }
 
 // Mosquitoes hang in the air in clouds that drift across the swamp. A cloud is
@@ -1045,12 +1051,15 @@ function flinch(swamp, c) {
 
 // The tongue touched a creature. A lash that was wound up hits harder than a
 // quick flick: a fully wound one does two hits' worth of damage. The lash bought
-// with gems at the pause screen adds a hit for each of its levels, so the tongue
-// can be made stronger as the run goes on. Returns 'grab' when the tongue can
-// hold it, or 'hurt' when it only wounded it.
+// with gems at the pause screen adds a hit for each of its levels, and every
+// bullfrog the run takes out makes the lash bite a little harder of its own, so
+// the frog grows in strength as it grows in size and health. Returns 'grab' when
+// the tongue can hold it, or 'hurt' when it only wounded it.
 export function tongueHit(swamp, c, wound = 0) {
   const upgrades = (swamp.state && swamp.state.upgrades) || {};
-  const hits = 1 + Math.round(Phaser.Math.Clamp(wound, 0, 1)) + (upgrades.bite || 0);
+  const level = (swamp.state && swamp.state.bossLevel) || 1;
+  const grown = Math.floor((level - 1) / 5);
+  const hits = 1 + Math.round(Phaser.Math.Clamp(wound, 0, 1)) + (upgrades.bite || 0) + grown;
   c.hp -= hits;
   // A heavy lash lands heavily, and the swamp shows it.
   if (hits > 1) {
@@ -1138,6 +1147,8 @@ export function eatCreature(swamp, c) {
   const def = c.def;
   c.dead = true;
   swamp.state.eaten += 1;
+  // The swamp's challenge keeps count of what the frog is asked to eat.
+  swamp.challengeEaten(c.kind);
   swamp.swallow(def.points, c.sprite.x, c.sprite.y);
   if (c.kind === 'snake') swamp.dropGems(c.sprite.x, c.sprite.y, 1);
   if (c.kind === 'duckling') {

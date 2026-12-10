@@ -1,12 +1,15 @@
 // How to play: what the run is for, how it levels, the controls, and what lives
 // in the swamp, a page at a time so that every word of it reads at an easy size.
 import { sfx } from '../sound.js';
+import { replayTutorial } from '../tutorial.js';
 
 const FONT = '-apple-system, system-ui, sans-serif';
 const GOLD = 0xf2c230;
 
-// One page each: the run, the levels and the boss frog, the controls, and the
-// swamp's creatures. The body is a few short paragraphs, wrapped to the card.
+// One page each: the run, the levels and the boss frog, the controls, moving and
+// hiding, the food and the predators. The words are kept short enough to fit the
+// card at an easy size on a phone, and the layout shrinks them further if a page
+// ever needs it, so no page runs into the arrows at the foot.
 const PAGES = [
   {
     title: 'The swamp',
@@ -24,38 +27,56 @@ const PAGES = [
       'Taking out the boss frog raises the level. It comes back ten seconds later, ' +
       'far across the swamp, bigger than the one you felled and in another ' +
       'colour, so take the time to scavenge and to heal.\n\n' +
-      'Each level brings more predators and more food, and you grow bigger with ' +
-      'more health of your own.\n\n' +
+      'Each level brings more predators and more food. Every bullfrog you take ' +
+      'out grows you: bigger, with more health, and a lash that bites harder. ' +
+      'Bugs only heal you, so it is the boss frog that makes you stronger.\n\n' +
       'From level 5 it walks out of the water onto the land after you. From level ' +
-      '10 it lashes a tongue of its own, which does less than its bite. At level ' +
-      '100 it stops roaming and hunts you down across the whole swamp.'
+      '10 it lashes a tongue of its own. At level 100 it hunts you down.'
   },
   {
     title: 'The controls',
     body:
       'Touch: drag the pad on the left to move. Tap the crosshair to lash your ' +
-      'tongue, or hold it to wind a longer lash. The up chevrons hop, the down ' +
-      'chevrons dive.\n\n' +
+      'tongue, or hold it to wind a longer lash. Tap the up chevrons to hop, or ' +
+      'hold them to wind a longer, faster hop. The down chevrons dive.\n\n' +
       'Keys: the arrows or WASD to move, Space to lash (held, to wind a longer ' +
-      'one), Shift hops, hold C to dive.\n\n' +
-      'Dive under the water to hide from everything, but watch the breath meter: ' +
-      'when it runs out you start to lose health.\n\n' +
+      'one), Shift hops (held, to wind a longer one), hold C to dive.\n\n' +
       'P or Esc pauses the run, and M turns the sound on and off.'
   },
   {
-    title: 'The creatures',
+    title: 'Moving and hiding',
+    body:
+      'The ground sets your pace: the moss is quick, the mud a little slower, the ' +
+      'shallows slow and the deep water slower still.\n\n' +
+      'A wound hop leaps further and stays in the air longer, so it crosses a ' +
+      'channel, and nothing can bite you while you are over it.\n\n' +
+      'Dive under the water to hide from everything, but watch the breath meter: ' +
+      'when it runs out you start to lose health. A bush hides you as well.'
+  },
+  {
+    title: 'The food',
     body:
       'Fly: slow, easy food that heals a little.\n' +
-      'Dragonfly: quick, worth more. Firefly: worth more again at night.\n' +
-      'Beetle: rare, and heals a lot.\n\n' +
+      'Dragonfly: quick, worth more.\n' +
+      'Firefly: worth more again at night.\n' +
+      'Beetle: rare, and it heals a lot.\n' +
+      'Mosquito: a cloud of them over the water, a point or two each, and a tiny ' +
+      'bite of health.\n\n' +
+      'Eating quickly chains them: every creature taken within four seconds of ' +
+      'the last is worth more, up to five times.'
+  },
+  {
+    title: 'The predators',
+    body:
       'Leech: a slow bite in the deep water.\n' +
-      'Snake: fast on the land, and bites hard.\n' +
+      'Snake: fast on the land, and it bites hard.\n' +
       'Crocodile: huge, and it bites hard, but it ignores you until you are ' +
       'close. Felling one leaves gems.\n' +
-      'Snapping turtle: slow on the mud, and bites if you touch it.\n' +
+      'Snapping turtle: slow on the mud, and slower still in the water, and it ' +
+      'bites if you touch it.\n' +
       'Heron: stands still, and only flies at you if you come right up to it.\n' +
-      'Duck: taking one of her ducklings is worth a gem, but it rouses her.\n' +
-      'Rival frog: eats the bugs before you and keeps out of your way.\n' +
+      'Duck: taking a duckling is worth a gem, but it rouses her.\n' +
+      'Rival frog: eats the bugs before you, and keeps out of your way.\n' +
       'Boss frog: the giant bullfrog, many tongue hits to take it out.'
   }
 ];
@@ -95,6 +116,18 @@ export class InstructionsScene extends Phaser.Scene {
     // The round close button at the top right.
     this.closeGfx = this.add.graphics();
     this.closeIcon = this.add.image(0, 0, 'icon-x').setDisplaySize(20, 20).setTint(0xeef8e8);
+    // The replay button under the card: it teaches the lessons again, from a
+    // fresh swamp, since a guided first run only comes once.
+    this.replayGfx = this.add.graphics();
+    this.replayIcon = this.add.image(0, 0, 'icon-rotate-ccw').setDisplaySize(16, 16).setTint(0xf2c230);
+    this.replayText = this.add
+      .text(0, 0, 'Replay tutorial', {
+        fontFamily: FONT,
+        fontSize: '15px',
+        fontStyle: '700',
+        color: '#eef8e8'
+      })
+      .setOrigin(0.5);
 
     this.scale.on('resize', this.layout, this);
     this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
@@ -104,6 +137,8 @@ export class InstructionsScene extends Phaser.Scene {
     const kb = this.input.keyboard;
     kb.on('keydown-LEFT', () => this.turn(-1), this);
     kb.on('keydown-RIGHT', () => this.turn(1), this);
+    // R replays the lessons, as the button under the card does.
+    kb.on('keydown-R', this.replay, this);
     kb.on('keydown-ESC', this.close, this);
     kb.on('keydown-ENTER', this.close, this);
     kb.on('keydown-SPACE', this.close, this);
@@ -116,35 +151,15 @@ export class InstructionsScene extends Phaser.Scene {
     this.closeX = w - 40;
     this.closeY = 44;
     // The card takes the middle of the panel within the side margins, and its
-    // words are measured from the top of it, inside its edge. The creatures
-    // page wraps past a fixed card on a phone, so the card grows to the longest
-    // page, and the type only shrinks when the screen itself is too short to
-    // hold it above the page arrows.
+    // words are measured from the top of it, inside its edge.
     const cw = Math.min(w - 32, 380);
+    const ch = Math.min(h - 160, 500);
     const cx = w / 2;
-    const maxCh = h - 108;
-    let fontPx = Math.round(15 * Math.min(1, cw / 360));
-    let textH = 0;
-    const measure = () => {
-      this.body.setFontSize(`${fontPx}px`).setWordWrapWidth(cw - 44);
-      textH = 0;
-      for (const page of PAGES) {
-        this.body.setText(page.body);
-        textH = Math.max(textH, this.body.height);
-      }
-    };
-    measure();
-    const chrome = 148;
-    while (textH + chrome > maxCh && fontPx > 12) {
-      fontPx -= 1;
-      measure();
-    }
-    const ch = Math.min(maxCh, Math.max(textH + chrome, 420));
-    const top = Math.max(76, (h - ch) / 2);
+    const top = Math.max(84, h / 2 - ch / 2);
     this.cardBox = { x: cx - cw / 2, y: top, w: cw, h: ch };
     this.title.setPosition(cx, 40);
     this.heading.setPosition(cx, top + 34);
-    this.body.setPosition(this.cardBox.x + 22, top + 62).setFontSize(`${fontPx}px`);
+    this.body.setPosition(this.cardBox.x + 22, top + 62);
     // The arrows either side of the page dots, above the foot of the card.
     const r = 22;
     const y = top + ch - 32;
@@ -155,6 +170,15 @@ export class InstructionsScene extends Phaser.Scene {
     const size = 22;
     this.leftIcon.setPosition(cx - 56, y).setDisplaySize(size, size);
     this.rightIcon.setPosition(cx + 56, y).setDisplaySize(size, size);
+
+    // The replay button under the card, so the lessons can be asked for again.
+    const rbW = Math.min(206, w - 60);
+    const rbH = 40;
+    this.replayBox = { x: cx - rbW / 2, y: top + ch + 30, w: rbW, h: rbH };
+    this.replayIcon.setPosition(this.replayBox.x + 30, this.replayBox.y + rbH / 2);
+    this.replayText
+      .setPosition(this.replayBox.x + rbW / 2 + 14, this.replayBox.y + rbH / 2)
+      .setFontSize(`${Math.round(15 * Math.min(1, cw / 360))}px`);
 
     this.drawCard();
     this.showPage();
@@ -186,15 +210,17 @@ export class InstructionsScene extends Phaser.Scene {
     }
     this.leftIcon.setAlpha(this.page > 0 ? 1 : 0.25);
     this.rightIcon.setAlpha(this.page < PAGES.length - 1 ? 1 : 0.25);
-    // A dot for each page, the one being read lit in gold.
+    // A dot for each page, the one being read lit in gold. The dots are spaced
+    // to stay between the arrows however many pages there are, so they never
+    // reach either button.
     const dg = this.dots;
-    const step = 18;
+    const step = Math.min(18, 66 / PAGES.length);
     const x0 = cx - ((PAGES.length - 1) * step) / 2;
     dg.clear();
     for (let i = 0; i < PAGES.length; i++) {
       const on = i === this.page;
       dg.fillStyle(on ? GOLD : 0x9fe3a0, on ? 1 : 0.3);
-      dg.fillCircle(x0 + i * step, this.turnButtons[0].y, on ? 5 : 3.5);
+      dg.fillCircle(x0 + i * step, this.turnButtons[0].y, on ? 4 : 3);
     }
     // The round close button, top right.
     this.closeGfx.clear();
@@ -203,13 +229,39 @@ export class InstructionsScene extends Phaser.Scene {
     this.closeGfx.lineStyle(2, 0x9fe3a0, 0.55);
     this.closeGfx.strokeCircle(this.closeX, this.closeY, 22);
     this.closeIcon.setPosition(this.closeX, this.closeY);
+
+    // The replay button: a pill under the card, in the swamp's greens and ringed
+    // in gold, so it reads as a way in rather than a note on the page.
+    const rb = this.replayBox;
+    this.replayGfx.clear();
+    if (!rb) return;
+    this.replayGfx.fillStyle(0x1d4a38, 0.95);
+    this.replayGfx.fillRoundedRect(rb.x, rb.y, rb.w, rb.h, rb.h / 2);
+    this.replayGfx.lineStyle(2, 0xf2c230, 0.55);
+    this.replayGfx.strokeRoundedRect(rb.x, rb.y, rb.w, rb.h, rb.h / 2);
   }
 
   showPage() {
     const p = PAGES[this.page];
     this.heading.setText(p.title.toUpperCase());
     this.body.setText(p.body);
+    this.fitBody();
     this.drawCard();
+  }
+
+  // The words of a page, fitted into the card: they are drawn at the easy size
+  // and shrunk only as far as they must be to stand above the arrows at the
+  // foot, so no line of a page ever reaches them or runs past the card's edge.
+  fitBody() {
+    const b = this.cardBox;
+    if (!b) return;
+    const room = b.h - 62 - 46;
+    let size = Math.min(15, 15 * Math.min(1, b.w / 360));
+    this.body.setFontSize(`${size}px`).setWordWrapWidth(b.w - 44);
+    while (this.body.height > room && size > 11) {
+      size -= 0.5;
+      this.body.setFontSize(`${size}px`);
+    }
   }
 
   turn(step) {
@@ -226,7 +278,33 @@ export class InstructionsScene extends Phaser.Scene {
       return;
     }
     const hit = this.turnButtons.find((b) => Math.hypot(p.x - b.x, p.y - b.y) < b.r + 8);
-    if (hit) this.turn(hit.key === 'left' ? -1 : 1);
+    if (hit) {
+      this.turn(hit.key === 'left' ? -1 : 1);
+      return;
+    }
+    const rb = this.replayBox;
+    if (rb && p.x > rb.x - 6 && p.x < rb.x + rb.w + 6 && p.y > rb.y - 6 && p.y < rb.y + rb.h + 6) {
+      this.replay();
+    }
+  }
+
+  // The lessons again from the first: the guided first run is asked for, and it
+  // is taught from a fresh swamp, so the run these pages were opened from is
+  // given up along with its score, its gems and the bullfrog's level.
+  replay() {
+    sfx.tap();
+    replayTutorial();
+    this.registry.set('lives', 3);
+    this.registry.set('bossLevel', 1);
+    this.registry.remove('score');
+    this.registry.remove('gems');
+    this.registry.remove('upgrades');
+    this.registry.remove('lesson');
+    // The lessons are taught in a swamp of the player's own, never in a Daily
+    // Swamp, whose seed would be left over from the day.
+    this.registry.remove('daily');
+    this.registry.remove('seed');
+    this.scene.start('Swamp');
   }
 
   // Back to wherever they were opened from: the pause card, with the swamp still

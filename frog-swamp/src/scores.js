@@ -1,26 +1,19 @@
 // The best score reached on this device, kept in local storage so it survives
 // closing the app. A browser that refuses storage just forgets it.
+import { chosenSkin, skinTexture } from './skins.js';
+
 const KEY = 'frog-swamp-best';
 const RECORDS_KEY = 'frog-swamp-records';
-const COLOUR_KEY = 'frog-swamp-colour';
 
-// The colours the player's frog can be, by name, as the swatches on the title show.
-export const FROG_COLOURS = ['green', 'blue', 'brown'];
-
-// The frog colour picked on the title screen, kept on the device.
-export function loadColour() {
-  const saved = read(COLOUR_KEY);
-  return FROG_COLOURS.includes(saved) ? saved : 'green';
+// The skin the frog wears: the one picked on the title screen while its rank has
+// been reached, and the best one the device has earned when it has not.
+export function frogSkin() {
+  return chosenSkin(loadRecords().rank);
 }
 
-export function saveColour(colour) {
-  write(COLOUR_KEY, colour);
-}
-
-// The texture key of the chosen frog's still pose, for any screen that draws it.
+// The texture key of that skin's still pose, for any screen that draws the frog.
 export function frogTexture() {
-  const colour = loadColour();
-  return colour === 'green' ? 'frog' : `${colour}-frog`;
+  return skinTexture(frogSkin().key);
 }
 
 

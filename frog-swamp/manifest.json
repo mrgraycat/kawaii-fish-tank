@@ -1,6 +1,6 @@
 {
-  "name": "Frog Swamp",
-  "short_name": "Frog Swamp",
+  "name": "Swamp Boss Frog",
+  "short_name": "Swamp Boss Frog",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
