@@ -32,8 +32,8 @@ import {
   addMosquito,
   MOSQUITO_PER_CLOUD
 } from '../creatures.js';
-import { loadBest, saveBest, recordRun, loadRecords, frogTexture } from '../scores.js';
-import { SKINS, skinFor, loadSkinKey } from '../skins.js';
+import { loadBest, saveBest, recordRun, loadRecords, frogTexture, frogSkin } from '../scores.js';
+import { SKINS } from '../skins.js';
 import { rankFor } from '../ranks.js';
 import { ANIMS } from '../art.js';
 import { MAX_LEVEL, MAX_LURE, upgradeCost, lureCost } from '../upgrades.js';
@@ -588,10 +588,12 @@ export class SwampScene extends Phaser.Scene {
     }
   }
 
-  // The prefix of the chosen skin's textures: '' for the plain green frog, or
-  // the skin's own, such as 'mottled-'.
+  // The prefix of the skin the frog is wearing: '' for the plain green frog, or
+  // the skin's own, such as 'mottled-'. This is the earned skin, the same one
+  // the still pose uses, so a saved colour the player has not unlocked does not
+  // show up only while the frog is moving.
   frogPrefix() {
-    return skinFor(loadSkinKey()).prefix;
+    return frogSkin().prefix;
   }
 
   // The texture of the frog in the skin the player picked on the title screen.
