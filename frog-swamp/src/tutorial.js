@@ -39,6 +39,15 @@ export function finishTutorial() {
   }
 }
 
+// The lessons turned on or off from the title screen, so a run can be started
+// taught or simply hunting. Turning them on asks for them again from the first
+// lesson, exactly as the how-to-play pages do; turning them off is the same as
+// having finished them, and is kept on the device.
+export function setTutorial(on) {
+  if (on) replayTutorial();
+  else finishTutorial();
+}
+
 // Asking for the lessons again, from the how-to-play pages: the next run starts
 // them from the first, and the player is taught as a new player is.
 export function replayTutorial() {

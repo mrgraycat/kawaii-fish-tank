@@ -2,6 +2,7 @@
 // gathered and the most creatures eaten in one run, kept on the device.
 import { loadRecords, frogTexture } from '../scores.js';
 import { rankIcon, rankName } from '../ranks.js';
+import { fitCamera } from '../sharp.js';
 
 const FONT = '-apple-system, system-ui, sans-serif';
 
@@ -71,7 +72,7 @@ export class RecordsScene extends Phaser.Scene {
   }
 
   layout({ width: w, height: h }) {
-    this.cameras.resize(w, h);
+    fitCamera(this.cameras.main, w, h);
     this.w = w;
     this.h = h;
     this.closeX = w - 40;

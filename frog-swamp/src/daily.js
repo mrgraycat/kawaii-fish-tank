@@ -27,14 +27,19 @@ export function dailyBest() {
   }
 }
 
-// A daily run has ended: today's best is raised if the run beat it, and the day
-// is written with it so a new day starts from nothing.
-export function saveDaily(score) {
-  const best = Math.max(dailyBest(), num(score));
+// A daily run has ended: the day the run was dealt from is given with it, since
+// a swamp started before midnight and finished after it belongs to the day it was
+// dealt from. A run of today's day raises today's best; a run of any other day
+// is kept under its own day, so it is never shown as today's.
+export function saveDaily(score, day) {
+  const d = num(day) || today();
+  let best = num(score);
   try {
-    localStorage.setItem(BEST_KEY, JSON.stringify({ day: today(), best }));
+    const saved = JSON.parse(localStorage.getItem(BEST_KEY) || '{}') || {};
+    if (saved.day === d) best = Math.max(num(saved.best), best);
+    localStorage.setItem(BEST_KEY, JSON.stringify({ day: d, best }));
   } catch {
-    // Storage is unavailable: today's best lasts until the page is closed.
+    // Storage is unavailable: the best lasts until the page is closed.
   }
-  return best;
+  return d === today() ? best : 0;
 }
