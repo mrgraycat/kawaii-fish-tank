@@ -1,6 +1,6 @@
 // The swamp: a free-roaming bog with the frog, its ground, scenery and creatures.
 // It reads the intent the controls write, and keeps the state the HUD shows.
-import { intent, isTouch, CONTROL_BAND, onPauseButton } from '../intent.js';
+import { intent, isTouch, bandHeight, onPauseButton } from '../intent.js';
 import {
   TILE,
   COLS,
@@ -11,6 +11,7 @@ import {
   buildTerrain,
   terrainAt,
   isWater,
+  isLand,
   worldDepth,
   randomPoint,
   frogScale
@@ -42,6 +43,9 @@ import { pickGoal } from '../challenge.js';
 import { setSeed, clearSeed } from '../seed.js';
 import { dailySeed, saveDaily } from '../daily.js';
 import { requestReward } from '../rewards.js';
+import { resetRunRegistry } from '../run.js';
+import { addBonusGems, takeBonusGems } from '../bonus.js';
+import { fitCamera } from '../sharp.js';
 import { haptic } from '../haptics.js';
 import { sfx, loops } from '../sound.js';
 
@@ -163,7 +167,11 @@ export class SwampScene extends Phaser.Scene {
     // and its weather are the same for everyone playing it that day. Every other
     // run asks the device for its own random, so it is different every time.
     this.daily = !!this.registry.get('daily');
-    if (this.daily) setSeed(this.registry.get('seed') || dailySeed());
+    // The day the day's swamp was dealt from: a run started before midnight and
+    // finished after it is still that day's run, and its score is kept for that
+    // day rather than for the one it was finished on.
+    this.dailyDay = this.daily ? this.registry.get('seed') || dailySeed() : 0;
+    if (this.daily) setSeed(this.dailyDay);
     else clearSeed();
     this.terrain = buildTerrain(this.daily);
     // Three lives per run. A life spent keeps the run's progress, and the
@@ -173,6 +181,10 @@ export class SwampScene extends Phaser.Scene {
     const kept = this.registry.get('score') || 0;
     this.registry.remove('score');
     const level = this.registry.get('bossLevel');
+    // The bonus gems a reward at the end of an earlier run saved are taken as
+    // this run starts, and the saving is cleared with them, so the reward is
+    // given once and the run spends them as its own.
+    const bonus = takeBonusGems();
     this.state = {
       health: maxHealthFor(level),
       maxHealth: maxHealthFor(level),
@@ -184,8 +196,9 @@ export class SwampScene extends Phaser.Scene {
       night: 0,
       best: loadBest(),
       newBest: false,
-      // Gems and the upgrades bought with them last for this run only.
-      gems: this.registry.get('gems') || 0,
+      // Gems and the upgrades bought with them last for this run only, and the
+      // bonus gems a reward saved for it are spent with them.
+      gems: (this.registry.get('gems') || 0) + bonus,
       upgrades: this.registry.get('upgrades') || { reach: 0, return: 0, grab: 0, bite: 0 },
       // What the run is tallied as, for the summary when the frog dies.
       gemsFound: 0,
@@ -215,9 +228,9 @@ export class SwampScene extends Phaser.Scene {
       // How far the hop is wound up, 0 to 1, which its own button shows.
       hopCharge: 0,
       // The two optional rewards of the run, each offered once: a heart given
-      // back when the run is over, and the gems it gathered doubled.
+      // back when the run is over, and the gems it gathered saved for the next.
       reviveUsed: false,
-      doubleUsed: false,
+      bonusUsed: false,
       // Each bullfrog felled raises the level of the next one.
       bossLevel: level
     };
@@ -264,6 +277,9 @@ export class SwampScene extends Phaser.Scene {
     this.spawnTimer = 0;
     this.duckReturn = 0;
     this.bossTimer = 0;
+    // Whether the bullfrog of this level has been in sight yet: the challenge of
+    // felling it from the water is only watched from that moment on.
+    this.bossSeen = false;
     this.bloom = null;
     // The golden lily: only ever open while the frog is down to its last life.
     this.lifeLily = null;
@@ -316,6 +332,12 @@ export class SwampScene extends Phaser.Scene {
     this.splashGfx = this.add.graphics().setDepth(21);
     this.placeScenery();
     this.spawnLogs();
+    // The skin the frog wears for the whole of this swamp, read once as it
+    // starts: the still pose and every animation frame are both taken from it, so
+    // the frog can never be one colour standing still and another moving — not
+    // even when a reward gives the run back after it has been recorded.
+    this.skinPrefix = frogSkin().prefix;
+    this.frogStill = frogTexture();
     this.createFrog();
     this.placeCreatures();
     this.tongueGfx = this.add.graphics().setDepth(25);
@@ -355,10 +377,11 @@ export class SwampScene extends Phaser.Scene {
   }
 
   layout({ width, height }) {
-    const viewH = height - (isTouch() ? CONTROL_BAND : 0);
+    // The band at the foot is the panel's own size, the same one the HUD keeps
+    // its controls in, so the swamp is never seen under them.
+    const viewH = height - (isTouch() ? bandHeight(width) : 0);
     const cam = this.cameras.main;
-    cam.setViewport(0, 0, width, viewH);
-    cam.setZoom(Phaser.Math.Clamp(viewH / 560, 0.55, 1.8));
+    fitCamera(cam, width, viewH, Phaser.Math.Clamp(viewH / 560, 0.55, 1.8));
   }
 
   // The ground is drawn a texture at a time rather than a tile at a time, so the
@@ -588,17 +611,18 @@ export class SwampScene extends Phaser.Scene {
     }
   }
 
-  // The prefix of the skin the frog is wearing: '' for the plain green frog, or
-  // the skin's own, such as 'mottled-'. This is the earned skin, the same one
-  // the still pose uses, so a saved colour the player has not unlocked does not
-  // show up only while the frog is moving.
+  // The prefix of the chosen skin's textures: '' for the plain green frog, or
+  // the skin's own, such as 'mottled-'. It is the very skin the still pose is
+  // drawn in, so the frog moving and the frog standing still are never two
+  // different frogs: a saved skin that has not been earned falls back the same
+  // way in both.
   frogPrefix() {
-    return frogSkin().prefix;
+    return this.skinPrefix;
   }
 
   // The texture of the frog in the skin the player picked on the title screen.
   frogKey() {
-    return frogTexture();
+    return this.frogStill;
   }
 
   createFrog() {
@@ -883,6 +907,25 @@ export class SwampScene extends Phaser.Scene {
     this.newChallenge();
   }
 
+  // The challenge of felling the bullfrog from the water is lost the moment the
+  // frog sets foot on land, and not only at the felling: it is watched from the
+  // moment the bullfrog first comes into sight, and a step onto the mud or the
+  // moss clears the goal there and then. A drifting log is not land.
+  watchBossLand() {
+    const ch = this.challenge;
+    if (!ch || ch.key !== 'boss') return;
+    const boss = this.boss;
+    if (!boss || boss.dead) return;
+    if (!this.bossSeen) {
+      const view = this.cameras.main.worldView;
+      if (!Phaser.Geom.Rectangle.Contains(view, boss.sprite.x, boss.sprite.y)) return;
+      this.bossSeen = true;
+    }
+    if (this.rideLog) return;
+    const frog = this.frog;
+    if (isLand(terrainAt(this.terrain, frog.x, frog.y))) this.failChallenge();
+  }
+
   // A new level begins with one challenge of its own, picked at random and never
   // the one that has just been decided. The guided first run keeps its lessons
   // to itself, and its first goal is picked when the last of them is done. The
@@ -893,6 +936,9 @@ export class SwampScene extends Phaser.Scene {
     const goal = pickGoal(this.challengeLast);
     this.challengeLast = goal.key;
     this.challenge = { ...goal, count: 0, night: false };
+    // The bullfrog's goal is watched from the moment the bullfrog is first seen,
+    // so a new level starts with it unarmed.
+    this.bossSeen = false;
     // The goal is said once at the foot of the screen. The first one of a run is
     // picked before the HUD is built, so it is said a moment later, once the tip
     // is there to say it.
@@ -1257,6 +1303,10 @@ export class SwampScene extends Phaser.Scene {
       frog.setRotation(this.facing + Math.PI / 2);
     }
     this.animateFrog();
+
+    // The bullfrog's challenge is watched through the fight, not only at the
+    // felling: a frog that sets foot on land has lost it.
+    this.watchBossLand();
 
     this.updateTongue(dt);
     this.reactScenery(dt);
@@ -1755,6 +1805,21 @@ export class SwampScene extends Phaser.Scene {
     if (hud && hud.say) hud.say(text, seconds);
   }
 
+  // A line flashed over the middle of the screen, for news the tip at the foot
+  // cannot carry: the guided first run's lesson takes the tip over, so anything
+  // said there while a lesson is being taught is never seen.
+  flash(text, seconds) {
+    const hud = this.scene.get('Hud');
+    if (hud && hud.flash) hud.flash(text, seconds);
+  }
+
+  // The gems a reward saved for the next run, counted up in gold where the offer
+  // stood, so the reward is seen being given rather than only said.
+  flashGems(n) {
+    const hud = this.scene.get('Hud');
+    if (hud && hud.flashGems) hud.flashGems(n);
+  }
+
   // The pause screen spends gems on the firefly lure, if it has a level left and
   // the run can pay for it. Each level brightens it and widens its draw.
   buyLure() {
@@ -1955,7 +2020,7 @@ export class SwampScene extends Phaser.Scene {
     if (!this.ready || st.paused || st.over) return;
     const { width, height } = this.scale.gameSize;
     if (onPauseButton(p.x, p.y, width)) return;
-    if (isTouch() && p.y > height - CONTROL_BAND) return;
+    if (isTouch() && p.y > height - bandHeight(width)) return;
     this.fireTongue(Phaser.Math.Angle.Between(this.frog.x, this.frog.y, p.worldX, p.worldY));
   }
 
@@ -2042,9 +2107,14 @@ export class SwampScene extends Phaser.Scene {
       st.continuing = true;
       return;
     }
-    this.registry.set('lives', 3);
-    this.registry.set('bossLevel', 1);
+    // The run is over, so the next one begins from nothing: what the registry
+    // keeps for the swamp that follows a lost life is cleared here too, and a new
+    // run never starts with the gems, the tongue and the lessons of this one.
+    resetRunRegistry(this.registry);
     st.over = true;
+    // When the run ended, so the summary can leave a moment for a thumb to come
+    // off the lash, hop or dive button before anything on it answers.
+    st.overAt = this.time.now;
     // A score above the stored best becomes the new best, kept on the device.
     st.newBest = st.score > st.best;
     if (st.newBest) {
@@ -2064,8 +2134,9 @@ export class SwampScene extends Phaser.Scene {
       rank: st.rank
     });
     st.newSkin = st.rank > before ? SKINS[st.rank].name : '';
-    // A Daily Swamp keeps a best score of its own for the day it is played on.
-    st.dailyBest = this.daily ? saveDaily(st.score) : 0;
+    // A Daily Swamp keeps a best score of its own for the day it was dealt from,
+    // so a run finished after midnight is kept under the day it belongs to.
+    st.dailyBest = this.daily ? saveDaily(st.score, this.dailyDay) : 0;
     haptic('bite');
     sfx.death();
     this.frog.setVelocity(0, 0);
@@ -2075,13 +2146,14 @@ export class SwampScene extends Phaser.Scene {
   }
 
   // The optional reward the run can still take, one at a time and each once: a
-  // heart given back when the run is over, then the gems it gathered doubled.
-  // It is offered on the summary, never as a card that stops the run on its own.
+  // heart given back when the run is over, then the gems it gathered saved for
+  // the run after it. It is offered on the summary, never as a card that stops
+  // the run on its own.
   offerKind() {
     const st = this.state;
     if (!st || !st.over) return null;
     if (!st.reviveUsed) return 'revive';
-    if (!st.doubleUsed) return 'gems';
+    if (!st.bonusUsed) return 'gems';
     return null;
   }
 
@@ -2099,8 +2171,8 @@ export class SwampScene extends Phaser.Scene {
         this.state.reviveUsed = true;
         this.revive();
       } else {
-        this.state.doubleUsed = true;
-        this.doubleGems();
+        this.state.bonusUsed = true;
+        this.bonusGems();
       }
     });
   }
@@ -2110,7 +2182,7 @@ export class SwampScene extends Phaser.Scene {
   declineOffer() {
     const kind = this.offerKind();
     if (kind === 'revive') this.state.reviveUsed = true;
-    else if (kind === 'gems') this.state.doubleUsed = true;
+    else if (kind === 'gems') this.state.bonusUsed = true;
   }
 
   // A heart was given back: the run carries on from this swamp with its score,
@@ -2137,25 +2209,21 @@ export class SwampScene extends Phaser.Scene {
     this.frog.setScale(frogScale(st.bossLevel));
     haptic('chime');
     sfx.chime();
-    this.say('A heart given back: the run goes on.', 4);
+    // Flashed in the middle of the screen, since the tip at the foot belongs to
+    // the guided first run's lesson and would replace anything said there.
+    this.flash('A heart given back', 2);
   }
 
-  // The gems the run gathered are doubled, along with the gems left to spend, so
-  // the run's tally and the record it made are the better for it.
-  doubleGems() {
+  // The gems the run gathered are saved for the run after it, since a run's own
+  // gems are spent and lost with it: the next run starts with them, and they are
+  // cleared from the device as it takes them, so the reward is given once.
+  bonusGems() {
     const st = this.state;
-    st.gems *= 2;
-    st.gemsFound *= 2;
-    // The records keep the better of what the run gathered.
-    recordRun({
-      score: st.score,
-      time: st.runTime,
-      gems: st.gemsFound,
-      eaten: st.eaten,
-      rank: st.rank
-    });
+    addBonusGems(st.gemsFound);
     haptic('chime');
     sfx.chime();
-    this.say('Bonus: the gems of the run are doubled.', 4);
+    // The number of gems saved is counted up on the summary itself, so the
+    // reward is seen being given rather than only said.
+    this.flashGems(st.gemsFound);
   }
 }

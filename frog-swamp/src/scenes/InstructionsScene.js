@@ -2,6 +2,7 @@
 // in the swamp, a page at a time so that every word of it reads at an easy size.
 import { sfx } from '../sound.js';
 import { replayTutorial } from '../tutorial.js';
+import { fitCamera } from '../sharp.js';
 
 const FONT = '-apple-system, system-ui, sans-serif';
 const GOLD = 0xf2c230;
@@ -108,11 +109,13 @@ export class InstructionsScene extends Phaser.Scene {
       .text(0, 0, '', { fontFamily: FONT, fontSize: '15px', color: '#c8e4c0', lineSpacing: 5 })
       .setOrigin(0, 0);
 
-    // The page dots between the arrows at the foot of the card.
+    // The page dots between the arrows at the foot of the card. The arrows' own
+    // circles are drawn first and their symbols over them, so a chevron is never
+    // hidden behind the dark of the button it sits on.
     this.dots = this.add.graphics();
-    this.leftIcon = this.add.image(0, 0, 'icon-chevron-left').setTint(0xd9f5c5);
-    this.rightIcon = this.add.image(0, 0, 'icon-chevron-right').setTint(0xd9f5c5);
-    this.arrowsGfx = this.add.graphics();
+    this.arrowsGfx = this.add.graphics().setDepth(1);
+    this.leftIcon = this.add.image(0, 0, 'icon-chevron-left').setDepth(2).setTint(0xd9f5c5);
+    this.rightIcon = this.add.image(0, 0, 'icon-chevron-right').setDepth(2).setTint(0xd9f5c5);
     // The round close button at the top right.
     this.closeGfx = this.add.graphics();
     this.closeIcon = this.add.image(0, 0, 'icon-x').setDisplaySize(20, 20).setTint(0xeef8e8);
@@ -145,7 +148,7 @@ export class InstructionsScene extends Phaser.Scene {
   }
 
   layout({ width: w, height: h }) {
-    this.cameras.resize(w, h);
+    fitCamera(this.cameras.main, w, h);
     this.w = w;
     this.h = h;
     this.closeX = w - 40;
@@ -160,16 +163,21 @@ export class InstructionsScene extends Phaser.Scene {
     this.title.setPosition(cx, 40);
     this.heading.setPosition(cx, top + 34);
     this.body.setPosition(this.cardBox.x + 22, top + 62);
-    // The arrows either side of the page dots, above the foot of the card.
+    // The arrows either side of the page dots, above the foot of the card. They
+    // stand far enough apart for the dots to sit between them, and each chevron is
+    // placed from its own button, so a symbol always sits on the button it turns
+    // the page with and is never left behind by it.
     const r = 22;
     const y = top + ch - 32;
     this.turnButtons = [
-      { key: 'left', x: cx - 56, y, r },
-      { key: 'right', x: cx + 56, y, r }
+      { key: 'left', x: cx - 64, y, r },
+      { key: 'right', x: cx + 64, y, r }
     ];
     const size = 22;
-    this.leftIcon.setPosition(cx - 56, y).setDisplaySize(size, size);
-    this.rightIcon.setPosition(cx + 56, y).setDisplaySize(size, size);
+    for (const btn of this.turnButtons) {
+      const icon = btn.key === 'left' ? this.leftIcon : this.rightIcon;
+      icon.setPosition(btn.x, btn.y).setDisplaySize(size, size);
+    }
 
     // The replay button under the card, so the lessons can be asked for again.
     const rbW = Math.min(206, w - 60);
@@ -210,11 +218,11 @@ export class InstructionsScene extends Phaser.Scene {
     }
     this.leftIcon.setAlpha(this.page > 0 ? 1 : 0.25);
     this.rightIcon.setAlpha(this.page < PAGES.length - 1 ? 1 : 0.25);
-    // A dot for each page, the one being read lit in gold. The dots are spaced
-    // to stay between the arrows however many pages there are, so they never
-    // reach either button.
+    // A dot for each page, the one being read lit in gold. The dots are packed
+    // close enough to stay between the arrows however many pages there are, so
+    // they never reach either button.
     const dg = this.dots;
-    const step = Math.min(18, 66 / PAGES.length);
+    const step = Math.min(14, 44 / PAGES.length);
     const x0 = cx - ((PAGES.length - 1) * step) / 2;
     dg.clear();
     for (let i = 0; i < PAGES.length; i++) {

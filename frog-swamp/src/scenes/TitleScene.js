@@ -7,7 +7,9 @@ import { loadRecords, frogTexture } from '../scores.js';
 import { SKINS, chosenSkin, saveSkinKey } from '../skins.js';
 import { rankIcon, rankName } from '../ranks.js';
 import { dailySeed, dailyBest } from '../daily.js';
+import { tutorialOn, setTutorial } from '../tutorial.js';
 import { sfx } from '../sound.js';
+import { fitCamera } from '../sharp.js';
 
 const FONT = '-apple-system, system-ui, sans-serif';
 const GOLD = 0xf2c230;
@@ -20,6 +22,10 @@ export class TitleScene extends Phaser.Scene {
   create() {
     this.started = false;
     this.touch = isTouch();
+    // How a run starts: taught one thing at a time, or straight into the
+    // hunting. It is the same flag the guided first run reads, so choosing it
+    // here is choosing whether the next run teaches at all.
+    this.lessonsOn = tutorialOn();
     this.cameras.main.setBackgroundColor('#0c1a14');
 
     // The backdrop: the swamp's greens, with the mist drifting over them.
@@ -140,6 +146,16 @@ export class TitleScene extends Phaser.Scene {
     this.dailyBest = this.add
       .text(0, 0, '', { fontFamily: FONT, fontSize: '11px', fontStyle: '600', color: '#9fd4a8' })
       .setOrigin(0.5);
+    // How a run starts, under the day's swamp: taught one thing at a time like a
+    // new player, or straight into the hunting. Two small pills, the one chosen
+    // in gold, so the choice is read at a glance.
+    this.lessonGfx = this.add.graphics();
+    this.lessonWith = this.add
+      .text(0, 0, 'With tutorial', { fontFamily: FONT, fontSize: '12px', fontStyle: '700', color: '#12241b' })
+      .setOrigin(0.5);
+    this.lessonSkip = this.add
+      .text(0, 0, 'No tutorial', { fontFamily: FONT, fontSize: '12px', fontStyle: '700', color: '#eef8e8' })
+      .setOrigin(0.5);
     this.tweens.add({
       targets: this.startGlow,
       alpha: 0.62,
@@ -158,7 +174,7 @@ export class TitleScene extends Phaser.Scene {
         0,
         this.touch
           ? 'Drag the pad to move. Tap the crosshair to lash, or hold it to wind a long lash. Tap the up chevrons to hop, or hold them to wind a long hop. The down chevrons dive.'
-          : 'Arrows or WASD to move. Space lashes, or hold it to wind a long lash. Shift hops, or hold it to wind a long hop. Hold C to dive.',
+          : 'Arrows or WASD to move. Space lashes, or hold it to wind a long lash. Shift hops, or hold it to wind a long hop. Hold C to dive. T picks whether a run is taught.',
         { fontFamily: FONT, fontSize: '13px', color: '#a8c8a4', align: 'center' }
       )
       .setOrigin(0.5);
@@ -169,6 +185,14 @@ export class TitleScene extends Phaser.Scene {
     this.layout(this.scale.gameSize);
     this.drawSwatches();
     this.dailyBest.setText(`Today's best: ${dailyBest().toLocaleString('en-US')}`);
+    // The day's best is read again as the day turns over, and whenever the
+    // screen wakes: a Daily Swamp finished after midnight belongs to the day
+    // before, so the card must not keep saying what it said a moment ago.
+    const refreshDaily = () => {
+      this.dailyBest.setText(`Today's best: ${dailyBest().toLocaleString('en-US')}`);
+    };
+    this.time.addEvent({ delay: 60000, loop: true, callback: refreshDaily });
+    this.events.on('wake', refreshDaily);
 
     const go = () => {
       if (this.started) return;
@@ -207,6 +231,11 @@ export class TitleScene extends Phaser.Scene {
     this.input.keyboard.on('keydown-ENTER', go);
     // D starts the day's swamp, as its button does.
     this.input.keyboard.on('keydown-D', () => goDaily());
+    // T turns the lessons on and off, as the two pills under the day's swamp do.
+    this.input.keyboard.on('keydown-T', () => {
+      if (this.started) return;
+      this.setLessons(!this.lessonsOn);
+    });
     // H opens how to play, as the round book button in the corner does.
     this.input.keyboard.on('keydown-H', () => {
       if (this.started) return;
@@ -216,8 +245,8 @@ export class TitleScene extends Phaser.Scene {
     });
     // A tap on the records opens them, a tap on the how-to-play button opens the
     // instructions, a tap on a skin picks it (or says which rank it waits for),
-    // a tap on the Daily Swamp starts the day's, and a tap anywhere else starts
-    // the hunt.
+    // a tap on the Daily Swamp starts the day's, a tap on one of the two ways a
+    // run starts picks it, and a tap anywhere else starts the hunt.
     this.input.on('pointerdown', (p) => {
       if (this.onRecords(p.x, p.y)) {
         this.scene.start('Records');
@@ -229,6 +258,11 @@ export class TitleScene extends Phaser.Scene {
       }
       if (this.onDaily(p.x, p.y)) {
         goDaily();
+        return;
+      }
+      const lesson = this.onLesson(p.x, p.y);
+      if (lesson) {
+        this.setLessons(lesson === 'with');
         return;
       }
       const index = this.swatchAt(p.x, p.y);
@@ -274,6 +308,43 @@ export class TitleScene extends Phaser.Scene {
     return !!b && x > b.x - 8 && x < b.x + b.w + 8 && y > b.y - 8 && y < b.y + b.h + 8;
   }
 
+  // The pill of the way a run starts that a point is on: 'with' for the guided
+  // first run, 'skip' for straight into the hunting, or null between them.
+  onLesson(x, y) {
+    if (!this.lessonBoxes) return null;
+    const on = this.lessonBoxes.find(
+      (b) => x > b.x - 6 && x < b.x + b.w + 6 && y > b.y - 6 && y < b.y + b.h + 6
+    );
+    return on ? on.key : null;
+  }
+
+  // Choosing how a run starts. The choice is kept on the device, so the next run
+  // and every run after it start the same way until it is changed here again.
+  setLessons(on) {
+    if (this.lessonsOn === on) return;
+    this.lessonsOn = on;
+    sfx.tap();
+    setTutorial(on);
+    this.drawLessons();
+  }
+
+  // The two pills of how a run starts: the chosen one gold with its words dark
+  // on it, the other in the swamp's greens, so the choice reads at a glance.
+  drawLessons() {
+    const g = this.lessonGfx;
+    g.clear();
+    if (!this.lessonBoxes) return;
+    for (const b of this.lessonBoxes) {
+      const on = b.key === 'with' ? this.lessonsOn : !this.lessonsOn;
+      g.fillStyle(on ? GOLD : 0x14382c, on ? 1 : 0.9);
+      g.fillRoundedRect(b.x, b.y, b.w, b.h, b.h / 2);
+      g.lineStyle(2, on ? 0xfff0b0 : 0x9fe3a0, on ? 0.55 : 0.35);
+      g.strokeRoundedRect(b.x, b.y, b.w, b.h, b.h / 2);
+    }
+    this.lessonWith.setColor(this.lessonsOn ? '#12241b' : '#eef8e8');
+    this.lessonSkip.setColor(this.lessonsOn ? '#eef8e8' : '#12241b');
+  }
+
   // The skin under a point, or -1 when the point falls between the swatches.
   // The slop around each swatch is generous, since a swatch is small and a thumb
   // is not.
@@ -287,7 +358,7 @@ export class TitleScene extends Phaser.Scene {
   // foot. Every part is measured in turn, and the whole column shrinks together
   // on a short screen, so no part of it ever reaches over another.
   layout({ width: w, height: h }) {
-    this.cameras.resize(w, h);
+    fitCamera(this.cameras.main, w, h);
     this.w = w;
     this.h = h;
     this.drawBackdrop();
@@ -308,6 +379,7 @@ export class TitleScene extends Phaser.Scene {
       ['colour', 82, 12],
       ['start', 56, 10],
       ['daily', 62, 8],
+      ['lesson', 30, 10],
       ['records', 40, 12],
       ['hint', 62, 0]
     ];
@@ -407,6 +479,24 @@ export class TitleScene extends Phaser.Scene {
       .setPosition(w / 2, slot.daily.mid + 13 * k)
       .setOrigin(0.5)
       .setFontSize(`${Math.max(11, Math.round(11.5 * k))}px`);
+    // The two ways a run can start, side by side under the day's swamp: taught
+    // as a new player is taught, or straight into the hunting. Each pill is sized
+    // to half the width that is left, so neither ever reaches an edge on a narrow
+    // screen, and they never touch.
+    const lessonH = slot.lesson.h;
+    const lessonGap = 10 * k;
+    const lessonW = Math.min(150 * k, (w - 46 - lessonGap) / 2);
+    const lessonX = w / 2 - lessonW - lessonGap / 2;
+    this.lessonBoxes = [
+      { key: 'with', x: lessonX, y: slot.lesson.top, w: lessonW, h: lessonH },
+      { key: 'skip', x: lessonX + lessonW + lessonGap, y: slot.lesson.top, w: lessonW, h: lessonH }
+    ];
+    const lessonSize = `${Math.max(11, Math.round(12 * k))}px`;
+    this.lessonWith.setPosition(lessonX + lessonW / 2, slot.lesson.mid).setFontSize(lessonSize);
+    this.lessonSkip
+      .setPosition(lessonX + lessonW + lessonGap + lessonW / 2, slot.lesson.mid)
+      .setFontSize(lessonSize);
+    this.drawLessons();
     const recH = slot.records.h;
     const recW = Math.min(w - 56, 220 * k);
     this.recordsBox = { x: w / 2 - recW / 2, y: slot.records.top, w: recW, h: recH };

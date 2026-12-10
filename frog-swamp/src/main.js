@@ -9,6 +9,16 @@ import { RecordsScene } from './scenes/RecordsScene.js';
 import { InstructionsScene } from './scenes/InstructionsScene.js';
 import { themeValue } from './theme.js';
 import { installPortraitLock } from './portrait.js';
+import { installBackingStore, pixelRatio } from './sharp.js';
+
+// Text is painted into its own picture. That picture has to be as fine as the
+// backing store, or the letters are the soft part of a sharp screen.
+const addText = Phaser.GameObjects.GameObjectFactory.prototype.text;
+Phaser.GameObjects.GameObjectFactory.prototype.text = function (x, y, text, style) {
+  const resolution = pixelRatio();
+  const next = style ? Object.assign({ resolution }, style) : { resolution };
+  return addText.call(this, x, y, text, next);
+};
 
 // On window so the running game can be inspected from outside the module graph.
 window.game = new Phaser.Game({
@@ -48,3 +58,4 @@ window.game = new Phaser.Game({
 });
 
 installPortraitLock(window.game);
+installBackingStore(window.game);
