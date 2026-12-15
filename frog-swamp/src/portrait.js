@@ -20,8 +20,15 @@ export function installPortraitLock(game) {
     intent.hop = false;
     intent.hopCharge = false;
     intent.dive = false;
-    if (!game.isBooted || !game.scene.isActive('Hud')) return;
-    game.scene.getScene('Hud').releasePointers();
+    if (!game.isBooted) return;
+    if (game.scene.isActive('Hud')) game.scene.getScene('Hud').releasePointers();
+    // A finger winding a lash on the swamp is not a HUD pointer. Turning the
+    // phone takes it away, and the lash must not go out afterwards.
+    if (game.scene.isActive('Swamp')) {
+      const swamp = game.scene.getScene('Swamp');
+      swamp.aimId = null;
+      swamp.aimHeld = false;
+    }
   };
 
   const sync = () => {
