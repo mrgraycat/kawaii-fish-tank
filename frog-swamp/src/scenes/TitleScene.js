@@ -8,8 +8,8 @@ import { SKINS, chosenSkin, saveSkinKey } from '../skins.js';
 import { rankIcon, rankName } from '../ranks.js';
 import { dailySeed, dailyBest } from '../daily.js';
 import { tutorialOn, setTutorial } from '../tutorial.js';
-import { sfx } from '../sound.js';
 import { fitCamera } from '../sharp.js';
+import { sfx } from '../sound.js';
 
 const FONT = '-apple-system, system-ui, sans-serif';
 const GOLD = 0xf2c230;

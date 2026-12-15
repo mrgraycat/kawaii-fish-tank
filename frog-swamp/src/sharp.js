@@ -1,17 +1,20 @@
-// The canvas is drawn at CSS pixels by default, so a phone stretches every pixel
-// across two or three device pixels and the picture goes soft. The backing store
-// is this many times the CSS size, and each camera is zoomed by the same amount
-// so a point laid out in CSS pixels still lands on the same place on the screen.
-// Two is the cap: three fills nine times as many pixels, and the swamp is already
-// a full screen of scenery.
-
+// The screen's own pixels. The page lays the game out in CSS pixels, and the
+// screen draws each of them as more than one of its own: the game is drawn at that
+// density so its words and its edges are as sharp as the screen, never more than
+// twice the pixels, since a 3x screen costs more than it can show at a frame rate
+// a phone cannot spare.
 export function pixelRatio() {
-  const ratio = window.devicePixelRatio || 1;
-  return Math.max(1, Math.min(2, ratio));
+  return Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
 }
 
-// The camera shows `cssWidth` by `cssHeight` of the scene, rasterised into the
-// larger backing store. `zoom` is any extra zoom the scene already wanted.
+// A camera that draws the panel at the screen's own density: its viewport is the
+// panel's size in device pixels and its zoom is the density times the zoom it was
+// given, so the same world is seen across the same CSS pixels of the panel and
+// only the number of pixels it is drawn with changes. A camera that is not
+// following a sprite is pulled back to the world's corner: a zoomed camera with
+// scroll 0 looks at the middle of its viewport, so the picture would sit in a
+// corner unless the scroll is pulled back to world (0, 0). A following camera
+// keeps its own scroll, since what it shows is decided by the sprite it follows.
 export function fitCamera(camera, cssWidth, cssHeight, zoom = 1) {
   const dpr = pixelRatio();
   const pw = Math.round(cssWidth * dpr);
@@ -19,40 +22,57 @@ export function fitCamera(camera, cssWidth, cssHeight, zoom = 1) {
   const z = zoom * dpr;
   camera.setViewport(0, 0, pw, ph);
   camera.setZoom(z);
-  // A camera that is not following something looks at world (0, 0). The viewport
-  // is the backing-store size and the zoom shrinks the world it shows, so the
-  // scroll has to move the view back to the origin or the picture sits in a corner.
   if (!camera._follow) {
     camera.scrollX = (pw / 2) * (1 / z - 1);
     camera.scrollY = (ph / 2) * (1 / z - 1);
   }
 }
 
-// Phaser sizes the canvas to the CSS box. After it does, the backing store is
-// raised and the display size is put back, and the scale manager is told the
-// backing store is larger so a tap is multiplied into that space. The cameras
-// divide by the same amount, so the tap still meets the button it was aimed at.
+// The canvas' backing store is the panel's size in device pixels, while the page
+// still shows it at the panel's size in CSS pixels, so the density is sharpness
+// and never size. The scale manager's base size is raised with it, since that is
+// what it multiplies a tap by: a tap at CSS x lands at x * dpr, and the camera's
+// zoom divides by the same dpr, so it still hits what was laid out there. The game
+// size the scenes read is untouched: they lay out in CSS pixels as they always
+// did. The scale manager sizes the canvas back to CSS pixels whenever the panel
+// changes size, so the backing store is put back after each of those.
 export function installBackingStore(game) {
-  const apply = () => {
-    const canvas = game.canvas;
-    const scale = game.scale;
-    if (!canvas || !scale) return;
+  const fit = () => {
+    const { width: cssW, height: cssH } = game.scale.gameSize;
+    if (!cssW || !cssH || !game.canvas) return;
     const dpr = pixelRatio();
-    const cssW = scale.gameSize.width;
-    const cssH = scale.gameSize.height;
-    if (!cssW || !cssH) return;
-    const pw = Math.round(cssW * dpr);
-    const ph = Math.round(cssH * dpr);
-    if (canvas.width !== pw || canvas.height !== ph) {
-      canvas.width = pw;
-      canvas.height = ph;
+    const w = Math.round(cssW * dpr);
+    const h = Math.round(cssH * dpr);
+    const canvas = game.canvas;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
     }
-    canvas.style.width = cssW + 'px';
-    canvas.style.height = cssH + 'px';
-    scale.baseSize.setSize(pw, ph);
-    scale.updateBounds();
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
+    game.scale.baseSize.setSize(w, h);
+    game.scale.updateBounds();
   };
-
+  // The scale manager sizes the canvas back to CSS pixels before this listener
+  // runs, and the scenes have already fitted their cameras to the previous
+  // backing store. Fit the canvas first, then lay the cameras out again so the
+  // scroll and the viewport match the store that will actually be drawn.
+  const relayout = () => {
+    const { width, height } = game.scale.gameSize;
+    if (!width || !height) return;
+    for (const scene of game.scene.getScenes(true)) {
+      if (typeof scene.layout === 'function') scene.layout(game.scale.gameSize);
+    }
+  };
+  const apply = () => {
+    const { width, height } = game.scale.gameSize;
+    if (!width || !height) return;
+    fit();
+    // Phaser finishes the resize, and can put a camera's scroll back, after the
+    // listeners return. Laying out now and again on the next frame catches that.
+    relayout();
+    window.requestAnimationFrame(relayout);
+  };
   game.scale.on('resize', apply);
   if (game.isBooted) apply();
   else game.events.once('ready', apply);

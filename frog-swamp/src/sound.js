@@ -175,29 +175,97 @@ export const sfx = {
     tone({ from: 260, to: 60, dur: 0.9, type: 'triangle', gain: 0.18 });
     burst({ dur: 0.7, gain: 0.1, freq: 400, q: 0.5 });
   },
+  // Brushing through the reeds or the leaves of a bush: a dry, papery rustle,
+  // louder the faster the frog is pushing through it.
+  rustle(strength = 1) {
+    const k = Math.min(1, Math.max(0.25, strength));
+    burst({
+      dur: 0.1 + 0.06 * k,
+      gain: 0.04 + 0.06 * k,
+      freq: 2600 + 600 * k,
+      sweep: -1200,
+      q: 1.5
+    });
+  },
   // A menu tap.
   tap() {
     tone({ from: 700, to: 520, dur: 0.06, type: 'triangle', gain: 0.1 });
   }
 };
 
-// Rain and the frog's own swim, as loops the swamp fades in and out.
+// A cricket chirping out in the dark, now and then, with a frog answering it:
+// the swamp is never silent while the game is being played.
+let chirping = false;
+let chirper = null;
+
+function chirp() {
+  if (!ctx || muted) return;
+  // A cricket chirps a few times, high and dry, then stops and listens.
+  const n = 2 + Math.floor(Math.random() * 3);
+  const pitch = 2500 + Math.random() * 1100;
+  for (let i = 0; i < n; i++) {
+    tone({
+      from: pitch,
+      dur: 0.04,
+      type: 'triangle',
+      gain: 0.018 + Math.random() * 0.012,
+      delay: i * 0.065
+    });
+  }
+  // Now and then a frog answers, low and short, somewhere further off.
+  if (Math.random() < 0.35) {
+    tone({ from: 210 + Math.random() * 70, to: 150, dur: 0.16, type: 'sine', gain: 0.03, delay: 0.25 });
+  }
+}
+
+function scheduleChirp() {
+  if (!chirping) return;
+  chirp();
+  chirper = setTimeout(scheduleChirp, 1200 + Math.random() * 2600);
+}
+
+// The swamp's own bed of sound, and the swim and the rain, as loops the scenes
+// fade in and out.
 export const loops = {
   rain: null,
   swim: null,
+  bed: null,
+  low: null,
   start() {
     if (!audio()) return;
     if (!loops.rain) loops.rain = loop({ freq: 2400, q: 0.5 });
     if (!loops.swim) loops.swim = loop({ freq: 700, q: 1.1 });
+    // The bed the swamp is heard over: a soft wash of water, and the low rumble
+    // of the ground under it.
+    if (!loops.bed) loops.bed = loop({ freq: 420, q: 0.4 });
+    if (!loops.low) loops.low = loop({ freq: 130, q: 0.8 });
+    loops.setAmbience(1);
+  },
+  // The swamp heard around the frog, always there while the game is played: a
+  // soft wash of water and a low rumble, with a cricket and a frog now and then.
+  setAmbience(level) {
+    if (level <= 0) {
+      chirping = false;
+      if (chirper) clearTimeout(chirper);
+      chirper = null;
+    } else if (!chirping && ctx) {
+      chirping = true;
+      chirper = setTimeout(scheduleChirp, 800);
+    }
+    setLoop(loops.bed, level * 0.07);
+    setLoop(loops.low, level * 0.05);
   },
   setRain(level) {
     setLoop(loops.rain, level * 0.14);
   },
   setSwim(level) {
-    setLoop(loops.swim, level * 0.07);
+    setLoop(loops.swim, level * 0.12);
   },
   stop() {
-    for (const key of ['rain', 'swim']) {
+    chirping = false;
+    if (chirper) clearTimeout(chirper);
+    chirper = null;
+    for (const key of ['rain', 'swim', 'bed', 'low']) {
       const h = loops[key];
       if (!h) continue;
       try {
@@ -221,12 +289,18 @@ export function setMuted(on) {
   if (on) {
     loops.setRain(0);
     loops.setSwim(0);
+    loops.setAmbience(0);
+  } else {
+    loops.setAmbience(1);
   }
 }
 
 // iOS starts audio only after a touch, so the first gesture anywhere opens it.
 export function unlockAudio() {
   audio();
+  // The swamp is heard from the first touch on, even before a run is started:
+  // its own bed of sound belongs to the game, not to the swamp.
+  loops.start();
 }
 
 if (typeof window !== 'undefined') {

@@ -42,7 +42,9 @@ const PAGES = [
       'hold them to wind a longer, faster hop. The down chevrons dive.\n\n' +
       'Keys: the arrows or WASD to move, Space to lash (held, to wind a longer ' +
       'one), Shift hops (held, to wind a longer one), hold C to dive.\n\n' +
-      'P or Esc pauses the run, and M turns the sound on and off.'
+      'P or Esc pauses the run, and M turns the sound on and off. The pause card ' +
+      'has a restart and a way home to the start screen, where the frog\'s skin ' +
+      'is picked.'
   },
   {
     title: 'Moving and hiding',
