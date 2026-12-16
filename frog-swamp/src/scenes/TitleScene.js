@@ -379,20 +379,14 @@ export class TitleScene extends Phaser.Scene {
 
   // The column, from the top: the frog on its pad, the name, what the run is
   // for, the best run, the frog's skins, the way in, and the controls at the
-  // foot. Every part is measured in turn, and the whole column shrinks together
-  // on a short screen, so no part of it ever reaches over another.
+  // foot. A tall phone keeps that one column. A short portrait phone shrinks
+  // the frog before the words. A short landscape phone splits the column in
+  // two, so the words stay large enough to read and the buttons stay tappable.
   layout({ width: w, height: h }) {
     fitCamera(this.cameras.main, w, h);
     this.w = w;
     this.h = h;
     this.drawBackdrop();
-
-    const pad = 18;
-    // The title draws no on-screen controls, so the band they sit in during play
-    // is not kept clear here: the whole panel belongs to the title, and its words
-    // are the bigger for the room they have.
-    const band = 0;
-    const avail = h - band - pad * 2;
     const parts = [
       ['hero', 190, 6],
       ['kicker', 16, 2],
@@ -408,8 +402,225 @@ export class TitleScene extends Phaser.Scene {
       ['hint', 52, 4],
       ['legal', 22, 0]
     ];
+    const pad = 18;
+    const avail = h - pad * 2;
     const need = parts.reduce((n, p) => n + p[1] + p[2], 0);
-    const k = Phaser.Math.Clamp(avail / need, 0.44, 1.12);
+    const ratio = avail / need;
+    if (w > h && ratio < 0.84) this.layoutWide(w, h);
+    else if (ratio < 0.86) this.layoutCompact(w, h, parts, avail);
+    else this.placeColumn(w, h, parts, Phaser.Math.Clamp(ratio, 0.44, 1.12), pad, avail);
+  }
+
+  // A short portrait phone. The words and the buttons keep a readable size and
+  // the frog gives up the room; if even that does not fit, everything scales
+  // down together so nothing overlaps.
+  layoutCompact(w, h, parts, avail) {
+    const pad = 12;
+    const room = h - pad * 2;
+    const rest = parts.reduce((n, p) => n + p[2] + (p[0] === 'hero' ? 0 : p[1]), 0);
+    let textK = 0.82;
+    let heroH = room - rest * textK;
+    if (heroH > 190) {
+      textK = Math.min(1.12, room / (190 + rest));
+      heroH = 190 * textK;
+    } else if (heroH < 72) {
+      heroH = 72;
+      textK = Math.max(0.45, (room - heroH) / rest);
+    }
+    const fitted = parts.map((p) => (p[0] === 'hero' ? ['hero', heroH / textK, p[2]] : p));
+    this.placeColumn(w, h, fitted, textK, pad, room);
+  }
+
+  // A phone on its side. The name and the frog take the left half, the ways in
+  // take the right, and the hint sits on one line across the bottom.
+  layoutWide(w, h) {
+    const pad = 12;
+    const helpR = 18;
+    this.helpX = w - pad - helpR;
+    this.helpY = pad + helpR;
+    this.helpIcon.setPosition(this.helpX, this.helpY).setDisplaySize(helpR * 0.86, helpR * 0.86);
+    this.drawHelp();
+
+    const gutter = 16;
+    const colW = (w - pad * 2 - gutter) / 2;
+    const leftCx = pad + colW / 2;
+    const rightCx = pad + colW + gutter + colW / 2;
+    const showHint = h >= 370;
+    const foot = showHint ? 74 : 34;
+    this.hint.setVisible(showHint);
+    const left = this.pack(
+      [
+        ['hero', 150, 4, 64],
+        ['kicker', 15, 2, 12],
+        ['title', 40, 2, 22],
+        ['motto', 14, 2, 12],
+        ['tag', 32, 0, 22]
+      ],
+      h - pad - foot
+    );
+    const rightTop = this.helpY + helpR + 4;
+    const right = this.pack(
+      [
+        ['best', 34, 6, 28],
+        ['colour', 70, 6, 54],
+        ['start', 46, 6, 34],
+        ['daily', 48, 6, 36],
+        ['lesson', 30, 6, 28],
+        ['records', 34, 0, 28]
+      ],
+      h - rightTop - foot
+    );
+    const ly = (key) => pad + left.slots[key].top;
+    const lm = (key) => pad + left.slots[key].mid;
+    const lh = (key) => left.slots[key].h;
+    const ry = (key) => rightTop + right.slots[key].top;
+    const rm = (key) => rightTop + right.slots[key].mid;
+    const rh = (key) => right.slots[key].h;
+    const lk = left.k;
+    const rk = right.k;
+
+    this.frogY = lm('hero');
+    this.frog.setPosition(leftCx, lm('hero')).setScale((lh('hero') * 0.9) / 88);
+    this.haloBox = { x: leftCx, y: lm('hero') - 2, r: lh('hero') * 0.42 };
+    this.padBox = { x: leftCx, y: lm('hero') + lh('hero') * 0.28, w: lh('hero') * 0.78, h: lh('hero') * 0.18 };
+    this.drawHero();
+
+    const fitLine = (text, size, width) => {
+      text.setFontSize(`${size}px`);
+      if (text.width > width) text.setFontSize(`${Math.max(10, Math.floor((size * width) / text.width))}px`);
+    };
+    this.kicker.setPosition(leftCx, lm('kicker')).setFontSize(`${Math.max(10, Math.round(12 * lk))}px`).setLetterSpacing(1);
+    fitLine(this.title.setPosition(leftCx, lm('title')), Math.max(16, Math.round(34 * lk)), colW - 8);
+    this.motto.setPosition(leftCx, lm('motto')).setFontSize(`${Math.max(10, Math.round(12 * lk))}px`).setLetterSpacing(1);
+    this.tag
+      .setPosition(leftCx, lm('tag'))
+      .setFontSize(`${Math.max(11, Math.round(13 * lk))}px`)
+      .setWordWrapWidth(colW - 8);
+
+    this.best.setFontSize(`${Math.max(12, Math.round(15 * rk))}px`);
+    const badge = Math.max(14, 16 * rk);
+    const bestW = Math.min(colW - 8, Math.max(this.best.width + badge + 28, 120));
+    this.bestBox = { x: rightCx - bestW / 2, y: ry('best'), w: bestW, h: rh('best') };
+    const bestGroup = badge + 8 + this.best.width;
+    const bestX = rightCx - bestGroup / 2;
+    this.bestBadge.setPosition(bestX + badge / 2, rm('best')).setDisplaySize(badge, badge);
+    this.best.setPosition(bestX + badge + 8, rm('best')).setOrigin(0, 0.5);
+    this.drawBest();
+
+    this.colourLabel
+      .setPosition(rightCx, ry('colour') + 2)
+      .setFontSize(`${Math.max(10, Math.round(11 * rk))}px`)
+      .setLetterSpacing(1);
+    this.swatchR = Math.max(10, Math.min(14, (colW - 24) / SKINS.length / 2));
+    this.swatchY = ry('colour') + rh('colour') * 0.48;
+    const step = Math.min(this.swatchR * 2.6, (colW - 12) / SKINS.length);
+    this.swatchXs = SKINS.map((_, i) => rightCx + (i - (SKINS.length - 1) / 2) * step);
+    this.skinLabel
+      .setPosition(rightCx, ry('colour') + rh('colour') - 8)
+      .setFontSize(`${Math.max(10, Math.round(11 * rk))}px`)
+      .setLetterSpacing(1);
+    this.drawSwatches();
+
+    const startH = rh('start');
+    const startW = Math.min(colW - 8, 280);
+    this.startBox = { x: rightCx - startW / 2, y: ry('start'), w: startW, h: startH };
+    fitLine(this.start, Math.max(13, Math.round(16 * rk)), startW - 48);
+    const playIcon = Math.min(startH * 0.42, 22);
+    const startGroup = playIcon + 8 + this.start.width;
+    const startX = rightCx - startGroup / 2;
+    this.startIcon.setPosition(startX + playIcon / 2, rm('start')).setDisplaySize(playIcon, playIcon);
+    this.start.setPosition(startX + playIcon + 8, rm('start')).setOrigin(0, 0.5);
+
+    const dayH = rh('daily');
+    const dayW = Math.min(colW - 8, 260);
+    this.dailyBox = { x: rightCx - dayW / 2, y: ry('daily'), w: dayW, h: dayH };
+    fitLine(this.dailyName, Math.max(12, Math.round(13 * rk)), dayW - 40);
+    const iconSize = Math.min(dayH * 0.32, 18);
+    const groupW = iconSize + 6 + this.dailyName.width;
+    const groupX = rightCx - groupW / 2;
+    this.dailyIcon.setPosition(groupX + iconSize / 2, rm('daily') - 6).setDisplaySize(iconSize, iconSize);
+    this.dailyName.setPosition(groupX + iconSize + 6, rm('daily') - 6).setOrigin(0, 0.5);
+    this.dailyBest.setPosition(rightCx, rm('daily') + 10).setOrigin(0.5).setFontSize(`${Math.max(10, Math.round(11 * rk))}px`);
+
+    const lessonH = rh('lesson');
+    const lessonGap = 8;
+    const lessonW = Math.min(140, (colW - 8 - lessonGap) / 2);
+    const lessonX = rightCx - lessonW - lessonGap / 2;
+    this.lessonBoxes = [
+      { key: 'with', x: lessonX, y: ry('lesson'), w: lessonW, h: lessonH },
+      { key: 'skip', x: lessonX + lessonW + lessonGap, y: ry('lesson'), w: lessonW, h: lessonH }
+    ];
+    let lessonPx = Math.max(11, Math.round(12 * rk));
+    this.lessonWith.setPosition(lessonX + lessonW / 2, rm('lesson')).setFontSize(`${lessonPx}px`);
+    if (this.lessonWith.width > lessonW - 10) {
+      lessonPx = Math.max(9, Math.floor((lessonPx * (lessonW - 10)) / this.lessonWith.width));
+    }
+    const lessonSize = `${lessonPx}px`;
+    this.lessonWith.setFontSize(lessonSize);
+    this.lessonSkip.setPosition(lessonX + lessonW + lessonGap + lessonW / 2, rm('lesson')).setFontSize(lessonSize);
+    this.drawLessons();
+
+    const recH = rh('records');
+    const recW = Math.min(colW - 8, 200);
+    this.recordsBox = { x: rightCx - recW / 2, y: ry('records'), w: recW, h: recH };
+    fitLine(this.records, Math.max(12, Math.round(13 * rk)), recW - 40);
+    const trophy = Math.min(recH * 0.42, 16);
+    const recGroup = trophy + 8 + this.records.width;
+    const recX = rightCx - recGroup / 2;
+    this.recordsIcon.setPosition(recX + trophy / 2, rm('records')).setDisplaySize(trophy, trophy);
+    this.records.setPosition(recX + trophy + 8, rm('records')).setOrigin(0, 0.5);
+
+    if (showHint) {
+      this.hint
+        .setPosition(w / 2, h - pad - 30)
+        .setFontSize('11px')
+        .setWordWrapWidth(w - pad * 2);
+    }
+    const linkSize = '12px';
+    this.aboutLink.setFontSize(linkSize);
+    this.privacyLink.setFontSize(linkSize);
+    const linkGap = 22;
+    const linkW = this.aboutLink.width + linkGap + this.privacyLink.width;
+    const linkX = w / 2 - linkW / 2;
+    const legalY = h - pad - 6;
+    this.aboutLink.setPosition(linkX + this.aboutLink.width / 2, legalY);
+    this.privacyLink.setPosition(linkX + this.aboutLink.width + linkGap + this.privacyLink.width / 2, legalY);
+    this.ruleY = { top: ly('kicker') - 8, bottom: h - foot - 4 };
+    this.drawRules();
+    this.drawButtons();
+  }
+
+  // Scale a list of [key, ideal, gap, min] into the room, never past a little
+  // over full size, and never so small that the pieces overlap.
+  pack(parts, avail) {
+    const ideal = parts.reduce((n, p) => n + p[1] + p[2], 0);
+    const minSum = parts.reduce((n, p) => n + p[3] + Math.min(p[2], 3), 0);
+    let k = Math.min(1.05, avail / ideal);
+    const useMin = ideal * k < minSum;
+    const slots = {};
+    let y = 0;
+    if (useMin) {
+      const m = Math.min(1, avail / minSum);
+      for (const [key, , gap, minH] of parts) {
+        const hgt = minH * m;
+        const g = Math.min(gap, 3) * m;
+        slots[key] = { top: y, mid: y + hgt / 2, h: hgt };
+        y += hgt + g;
+      }
+      return { slots, k: 0.72 * m };
+    }
+    for (const [key, hgt, gap] of parts) {
+      const H = hgt * k;
+      const G = gap * k;
+      slots[key] = { top: y, mid: y + H / 2, h: H };
+      y += H + G;
+    }
+    return { slots, k };
+  }
+
+  placeColumn(w, h, parts, k, pad, avail) {
+    this.hint.setVisible(true);
+    const need = parts.reduce((n, p) => n + p[1] + p[2], 0);
     let y = pad + Math.max(0, (avail - need * k) / 2);
     const slot = {};
     for (const [key, hgt, gap] of parts) {
@@ -427,7 +638,7 @@ export class TitleScene extends Phaser.Scene {
 
     this.kicker
       .setPosition(w / 2, slot.kicker.mid)
-      .setFontSize(`${Math.max(11, Math.round(13 * k))}px`)
+      .setFontSize(`${Math.round(13 * k)}px`)
       .setLetterSpacing(Math.max(1, 2.5 * k));
     this.title.setPosition(w / 2, slot.title.mid).setFontSize(`${Math.round(46 * k)}px`);
     // The name is the longest line of the column, so it is measured against the
@@ -438,11 +649,11 @@ export class TitleScene extends Phaser.Scene {
     }
     this.motto
       .setPosition(w / 2, slot.motto.mid)
-      .setFontSize(`${Math.max(11, Math.round(13 * k))}px`)
+      .setFontSize(`${Math.round(13 * k)}px`)
       .setLetterSpacing(Math.max(1, 2.5 * k));
     this.tag
       .setPosition(w / 2, slot.tag.mid)
-      .setFontSize(`${Math.max(13, Math.round(14.5 * k))}px`)
+      .setFontSize(`${Math.round(14.5 * k)}px`)
       .setWordWrapWidth(Math.min(w - 56, 340));
 
     // The best run's card: its rank badge and its words stood centred together
@@ -461,15 +672,15 @@ export class TitleScene extends Phaser.Scene {
     // The frog's skins, the row of them, and the skin that is worn.
     this.colourLabel
       .setPosition(w / 2, slot.colour.top + 10 * k)
-      .setFontSize(`${Math.max(11, Math.round(12 * k))}px`)
+      .setFontSize(`${Math.round(12 * k)}px`)
       .setLetterSpacing(Math.max(1, 2 * k));
-    this.swatchR = Math.max(12, 14 * k);
+    this.swatchR = 14 * k;
     this.swatchY = slot.colour.top + 40 * k;
     const step = Math.min(52 * k, (w - 46) / SKINS.length);
     this.swatchXs = SKINS.map((_, i) => w / 2 + (i - (SKINS.length - 1) / 2) * step);
     this.skinLabel
       .setPosition(w / 2, slot.colour.top + 70 * k)
-      .setFontSize(`${Math.max(11, Math.round(12 * k))}px`)
+      .setFontSize(`${Math.round(12 * k)}px`)
       .setLetterSpacing(Math.max(1, 1.5 * k));
     this.drawSwatches();
 
@@ -503,7 +714,7 @@ export class TitleScene extends Phaser.Scene {
     this.dailyBest
       .setPosition(w / 2, slot.daily.mid + 13 * k)
       .setOrigin(0.5)
-      .setFontSize(`${Math.max(11, Math.round(11.5 * k))}px`);
+      .setFontSize(`${Math.round(11.5 * k)}px`);
     // The two ways a run can start, side by side under the day's swamp: taught
     // as a new player is taught, or straight into the hunting. Each pill is sized
     // to half the width that is left, so neither ever reaches an edge on a narrow
@@ -516,7 +727,7 @@ export class TitleScene extends Phaser.Scene {
       { key: 'with', x: lessonX, y: slot.lesson.top, w: lessonW, h: lessonH },
       { key: 'skip', x: lessonX + lessonW + lessonGap, y: slot.lesson.top, w: lessonW, h: lessonH }
     ];
-    const lessonSize = `${Math.max(11, Math.round(12 * k))}px`;
+    const lessonSize = `${Math.round(12 * k)}px`;
     this.lessonWith.setPosition(lessonX + lessonW / 2, slot.lesson.mid).setFontSize(lessonSize);
     this.lessonSkip
       .setPosition(lessonX + lessonW + lessonGap + lessonW / 2, slot.lesson.mid)
@@ -549,9 +760,9 @@ export class TitleScene extends Phaser.Scene {
 
     this.hint
       .setPosition(w / 2, slot.hint.mid)
-      .setFontSize(`${Math.max(12, Math.round(12.5 * k))}px`)
+      .setFontSize(`${Math.round(12.5 * k)}px`)
       .setWordWrapWidth(Math.min(w - 56, 340));
-    const linkSize = `${Math.max(12, Math.round(13 * k))}px`;
+    const linkSize = `${Math.round(13 * k)}px`;
     this.aboutLink.setFontSize(linkSize);
     this.privacyLink.setFontSize(linkSize);
     const linkGap = 28 * k;
