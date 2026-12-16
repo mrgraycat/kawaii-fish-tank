@@ -178,6 +178,11 @@ export class TitleScene extends Phaser.Scene {
         { fontFamily: FONT, fontSize: '13px', color: '#a8c8a4', align: 'center' }
       )
       .setOrigin(0.5);
+    // About and Privacy sit under the hint, on the title only. A run never
+    // draws them, so they stay out of the hunt.
+    const linkStyle = { fontFamily: FONT, fontSize: '13px', fontStyle: '700', color: '#e7f6d8' };
+    this.aboutLink = this.add.text(0, 0, 'About', linkStyle).setOrigin(0.5);
+    this.privacyLink = this.add.text(0, 0, 'Privacy', linkStyle).setOrigin(0.5);
 
     // RESIZE mode: the camera and the layout follow the panel's size.
     this.scale.on('resize', this.layout, this);
@@ -246,8 +251,14 @@ export class TitleScene extends Phaser.Scene {
     // A tap on the records opens them, a tap on the how-to-play button opens the
     // instructions, a tap on a skin picks it (or says which rank it waits for),
     // a tap on the Daily Swamp starts the day's, a tap on one of the two ways a
-    // run starts picks it, and a tap anywhere else starts the hunt.
+    // run starts picks it, a tap on About or Privacy leaves for that page, and a
+    // tap anywhere else starts the hunt.
     this.input.on('pointerdown', (p) => {
+      const page = this.onPageLink(p.x, p.y);
+      if (page) {
+        window.location.href = page + '.html';
+        return;
+      }
       if (this.onRecords(p.x, p.y)) {
         this.scene.start('Records');
         return;
@@ -294,6 +305,19 @@ export class TitleScene extends Phaser.Scene {
   onRecords(x, y) {
     const b = this.recordsBox;
     return !!b && x > b.x - 8 && x < b.x + b.w + 8 && y > b.y - 8 && y < b.y + b.h + 8;
+  }
+
+  // 'about' or 'privacy' when a point is on that word, otherwise null. The
+  // words sit under the hint, and a tap there leaves the game for the page.
+  onPageLink(x, y) {
+    const hit = (text) => {
+      if (!text) return false;
+      const b = text.getBounds();
+      return x > b.x - 14 && x < b.right + 14 && y > b.y - 12 && y < b.bottom + 12;
+    };
+    if (hit(this.aboutLink)) return 'about';
+    if (hit(this.privacyLink)) return 'privacy';
+    return null;
   }
 
   // True when a point is on the how-to-play button in the top-right corner.
@@ -380,8 +404,9 @@ export class TitleScene extends Phaser.Scene {
       ['start', 56, 10],
       ['daily', 62, 8],
       ['lesson', 30, 10],
-      ['records', 40, 12],
-      ['hint', 62, 0]
+      ['records', 40, 8],
+      ['hint', 52, 4],
+      ['legal', 22, 0]
     ];
     const need = parts.reduce((n, p) => n + p[1] + p[2], 0);
     const k = Phaser.Math.Clamp(avail / need, 0.44, 1.12);
@@ -526,6 +551,17 @@ export class TitleScene extends Phaser.Scene {
       .setPosition(w / 2, slot.hint.mid)
       .setFontSize(`${Math.max(12, Math.round(12.5 * k))}px`)
       .setWordWrapWidth(Math.min(w - 56, 340));
+    const linkSize = `${Math.max(12, Math.round(13 * k))}px`;
+    this.aboutLink.setFontSize(linkSize);
+    this.privacyLink.setFontSize(linkSize);
+    const linkGap = 28 * k;
+    const linkW = this.aboutLink.width + linkGap + this.privacyLink.width;
+    const linkX = w / 2 - linkW / 2;
+    this.aboutLink.setPosition(linkX + this.aboutLink.width / 2, slot.legal.mid);
+    this.privacyLink.setPosition(
+      linkX + this.aboutLink.width + linkGap + this.privacyLink.width / 2,
+      slot.legal.mid
+    );
   }
 
   // The backdrop: a deep green wash lit behind the frog and dark at the foot,
