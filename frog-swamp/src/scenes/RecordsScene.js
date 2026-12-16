@@ -75,12 +75,13 @@ export class RecordsScene extends Phaser.Scene {
     fitCamera(this.cameras.main, w, h);
     this.w = w;
     this.h = h;
-    this.closeX = w - 40;
-    this.closeY = 44;
+    const short = h < 560;
+    this.closeX = w - (short ? 28 : 40);
+    this.closeY = short ? 28 : 44;
     // The screen is one column, measured from the top: the frog, the name, the
     // four rows and the best rank. It shrinks as a whole on a short screen, so
     // no part of it ever reaches over another.
-    const pad = 56;
+    const pad = short ? 40 : 56;
     const avail = h - pad * 2;
     const parts = [
       ['frog', 150, 10],
@@ -89,7 +90,8 @@ export class RecordsScene extends Phaser.Scene {
       ['rank', 22, 0]
     ];
     const need = parts.reduce((n, p) => n + p[1] + p[2], 0);
-    const k = Phaser.Math.Clamp(Math.min(avail / need, w / 380), 0.5, 1.1);
+    const fitK = avail / need;
+    const k = Phaser.Math.Clamp(Math.min(fitK, w / 380), Math.min(0.5, Math.max(0.34, fitK)), 1.1);
     let y = pad + Math.max(0, (avail - need * k) / 2);
     const slot = {};
     for (const [key, hgt, gap] of parts) {
@@ -120,9 +122,10 @@ export class RecordsScene extends Phaser.Scene {
 
     this.closeGfx.clear();
     this.closeGfx.fillStyle(0x1d3b33, 0.95);
-    this.closeGfx.fillCircle(this.closeX, this.closeY, 22);
+    const closeR = h < 560 ? 18 : 22;
+    this.closeGfx.fillCircle(this.closeX, this.closeY, closeR);
     this.closeGfx.lineStyle(2, 0x9fe3a0, 0.55);
-    this.closeGfx.strokeCircle(this.closeX, this.closeY, 22);
+    this.closeGfx.strokeCircle(this.closeX, this.closeY, closeR);
     this.closeIcon.setPosition(this.closeX, this.closeY);
   }
 

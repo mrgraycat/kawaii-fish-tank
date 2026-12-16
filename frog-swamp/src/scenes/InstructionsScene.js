@@ -153,6 +153,17 @@ export class InstructionsScene extends Phaser.Scene {
     fitCamera(this.cameras.main, w, h);
     this.w = w;
     this.h = h;
+    // A tall phone keeps the card centred with the room it has always had. A
+    // shorter one uses the space between the title and the replay button, so
+    // the words, the arrows and the replay all stay on the panel.
+    this.shortPage = h < 700;
+    if (this.shortPage) this.layoutShort(w, h);
+    else this.layoutTall(w, h);
+    this.drawCard();
+    this.showPage();
+  }
+
+  layoutTall(w, h) {
     this.closeX = w - 40;
     this.closeY = 44;
     // The card takes the middle of the panel within the side margins, and its
@@ -162,7 +173,7 @@ export class InstructionsScene extends Phaser.Scene {
     const cx = w / 2;
     const top = Math.max(84, h / 2 - ch / 2);
     this.cardBox = { x: cx - cw / 2, y: top, w: cw, h: ch };
-    this.title.setPosition(cx, 40);
+    this.title.setPosition(cx, 40).setFontSize('32px');
     this.heading.setPosition(cx, top + 34);
     this.body.setPosition(this.cardBox.x + 22, top + 62);
     // The arrows either side of the page dots, above the foot of the card. They
@@ -189,9 +200,42 @@ export class InstructionsScene extends Phaser.Scene {
     this.replayText
       .setPosition(this.replayBox.x + rbW / 2 + 14, this.replayBox.y + rbH / 2)
       .setFontSize(`${Math.round(15 * Math.min(1, cw / 360))}px`);
+    this.closeR = 22;
+  }
 
-    this.drawCard();
-    this.showPage();
+  layoutShort(w, h) {
+    const margin = 10;
+    const closeR = 18;
+    this.closeR = closeR;
+    this.closeX = w - margin - closeR;
+    this.closeY = margin + closeR;
+    const cx = w / 2;
+    this.title.setPosition(cx, Math.min(this.closeY, 28)).setFontSize(h < 420 ? '22px' : '26px');
+    const cardTop = this.closeY + closeR + 8;
+    const replayH = h < 420 ? 34 : 40;
+    const cardBottom = h - margin - replayH - 10;
+    const ch = Math.max(110, cardBottom - cardTop);
+    const cw = Math.min(w - margin * 2, 440);
+    this.cardBox = { x: cx - cw / 2, y: cardTop, w: cw, h: ch };
+    this.heading.setPosition(cx, cardTop + 26);
+    this.body.setPosition(this.cardBox.x + 16, cardTop + 46);
+    const r = h < 420 ? 16 : 18;
+    const y = cardTop + ch - r - 10;
+    const spread = Math.min(72, cw * 0.28);
+    this.turnButtons = [
+      { key: 'left', x: cx - spread, y, r },
+      { key: 'right', x: cx + spread, y, r }
+    ];
+    for (const btn of this.turnButtons) {
+      const icon = btn.key === 'left' ? this.leftIcon : this.rightIcon;
+      icon.setPosition(btn.x, btn.y).setDisplaySize(r, r);
+    }
+    const rbW = Math.min(206, w - 40);
+    this.replayBox = { x: cx - rbW / 2, y: cardTop + ch + 8, w: rbW, h: replayH };
+    this.replayIcon.setPosition(this.replayBox.x + 28, this.replayBox.y + replayH / 2);
+    this.replayText
+      .setPosition(this.replayBox.x + rbW / 2 + 12, this.replayBox.y + replayH / 2)
+      .setFontSize(`${Math.max(12, Math.round(15 * Math.min(1, cw / 360)))}px`);
   }
 
   // The card: a dark green panel, ringed in green, with a gold rule under the
@@ -235,9 +279,10 @@ export class InstructionsScene extends Phaser.Scene {
     // The round close button, top right.
     this.closeGfx.clear();
     this.closeGfx.fillStyle(0x1d3b33, 0.95);
-    this.closeGfx.fillCircle(this.closeX, this.closeY, 22);
+    const closeR = this.closeR || 22;
+    this.closeGfx.fillCircle(this.closeX, this.closeY, closeR);
     this.closeGfx.lineStyle(2, 0x9fe3a0, 0.55);
-    this.closeGfx.strokeCircle(this.closeX, this.closeY, 22);
+    this.closeGfx.strokeCircle(this.closeX, this.closeY, closeR);
     this.closeIcon.setPosition(this.closeX, this.closeY);
 
     // The replay button: a pill under the card, in the swamp's greens and ringed
@@ -265,10 +310,13 @@ export class InstructionsScene extends Phaser.Scene {
   fitBody() {
     const b = this.cardBox;
     if (!b) return;
-    const room = b.h - 62 - 46;
+    const room = this.shortPage
+      ? this.turnButtons[0].y - this.turnButtons[0].r - this.body.y - 8
+      : b.h - 62 - 46;
+    const floor = this.shortPage ? 9 : 11;
     let size = Math.min(15, 15 * Math.min(1, b.w / 360));
-    this.body.setFontSize(`${size}px`).setWordWrapWidth(b.w - 44);
-    while (this.body.height > room && size > 11) {
+    this.body.setFontSize(`${size}px`).setWordWrapWidth(b.w - (this.shortPage ? 32 : 44));
+    while (this.body.height > room && size > floor) {
       size -= 0.5;
       this.body.setFontSize(`${size}px`);
     }
